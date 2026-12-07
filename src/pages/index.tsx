@@ -698,12 +698,18 @@ function Home() {
     const login = m[1];
     (async () => {
       let pool: Clip[] = [];
-      if (login && projectorConfig.useChannelClips && twitchConfig.clientId && twitchConfig.oauthToken) {
-        pool = await fetchClipsForLogin(twitchConfig.clientId, twitchConfig.oauthToken, login);
+      if (login && twitchConfig.oauthToken) {
+        pool = await fetchClipsForLogin(twitchConfig.clientId ?? "", twitchConfig.oauthToken, login);
       }
-      if (!pool.length) pool = [...channelClips, ...manualClips];
+      if (!pool.length) pool = login ? manualClips : [...channelClips, ...manualClips];
       const clip = pickRandom(pool);
       if (clip) projectorStore.requestClip(clip);
+      else console.warn("[Projector] !so: no clips found (check the OAuth token, or that the channel has clips)");
+      if (login) {
+        sendPromptStable(
+          `[Shoutout] Give a short, cheerful shoutout to the Twitch streamer ${login}: say that you follow them and invite chat to follow too at twitch.tv/${login}.`
+        );
+      }
     })();
     return true;
   };
