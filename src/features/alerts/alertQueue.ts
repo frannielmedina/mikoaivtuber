@@ -15,6 +15,7 @@ export type AlertKind =
   | "follow"
   | "raid"
   | "sub"
+  | "gift_sub"
   | "resub"
   | "bits"
   | "streak"
@@ -29,6 +30,13 @@ export type AlertItem = {
   title: string;
   // Optional smaller line under the title, e.g. the username.
   subtitle?: string;
+  // Streamlabs-style layout: the highlighted name, what they did, and an optional message.
+  // (When omitted the card falls back to title / subtitle.)
+  name?: string;
+  action?: string;
+  message?: string;
+  // "large" = bigger card with extra glow (e.g. cheers of more than 100 bits).
+  size?: "normal" | "large";
   // Optional image/emote/badge to show next to the text.
   imageUrl?: string;
   // How long the alert stays on screen before auto-dismissing.
