@@ -9,8 +9,12 @@ const HELIX = "https://api.twitch.tv/helix";
 const cleanToken = (t: string) => t.replace(/^oauth:/i, "").trim();
 
 async function helix(path: string, clientId: string, token: string) {
+  // Helix rejects a token paired with another app's Client ID, so ask Twitch which one it belongs to.
+  const owner = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: `OAuth ${cleanToken(token)}` } })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
   const res = await fetch(`${HELIX}${path}`, {
-    headers: { "Client-Id": clientId, Authorization: `Bearer ${cleanToken(token)}` },
+    headers: { "Client-Id": owner?.client_id || clientId, Authorization: `Bearer ${cleanToken(token)}` },
   });
   if (!res.ok) throw new Error(`Helix ${res.status}`);
   return res.json();

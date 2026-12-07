@@ -36,7 +36,7 @@ class ProjectorStore {
     return this.s;
   }
   get available() {
-    return !!this.s.source || (this.s.twitchConnected && this.s.hasClips);
+    return !!this.s.source || this.s.phase !== "idle" || (this.s.twitchConnected && this.s.hasClips);
   }
 
   subscribe(fn: () => void): () => void {
@@ -76,7 +76,7 @@ class ProjectorStore {
 
   /** Ask for a clip to be shown. Miko walks to the screen first; false if one is already queued/playing. */
   requestClip(clip: Clip): boolean {
-    if (this.s.phase !== "idle" || !this.available) return false;
+    if (this.s.phase !== "idle") return false;
     this.set({ clip, phase: "requested" });
     this.requestListeners.forEach((l) => l(clip));
     return true;
