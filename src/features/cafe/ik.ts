@@ -108,6 +108,7 @@ export function reachArm(vrm: VRM, side: "left" | "right", target: THREE.Vector3
 const _kn = new THREE.Vector3();
 const _ft = new THREE.Vector3();
 const _id = new THREE.Quaternion();
+const _in = new THREE.Vector3();
 
 /**
  * Fold the legs into a seated pose: thighs point along `forward`, shins hang down.
@@ -134,6 +135,15 @@ export function sitLegs(vrm: VRM, forward: THREE.Vector3, amount: number) {
 
     const tilt = 0.1; // thighs slope slightly down toward the knee
     _kn.copy(hip).addScaledVector(fwd, L1 * Math.cos(tilt)).add(_ft.set(0, -L1 * Math.sin(tilt), 0));
+    // Bring the knees slightly toward the body's midline (≈3.5% of thigh length each) so the lap is
+    // less open. Kept small on purpose: the thighs are only ~4 cm apart at the hips, more would make them intersect.
+    const other = bone(vrm, side === "left" ? "rightUpperLeg" : "leftUpperLeg");
+    if (other) {
+      other.getWorldPosition(_in).sub(hip);
+      _in.y = 0;
+      _in.addScaledVector(fwd, -_in.dot(fwd));
+      if (_in.lengthSq() > 1e-8) _kn.addScaledVector(_in.normalize(), L1 * 0.035);
+    }
     aimBone(up, low, _kn, amount, _id);
     _ft.copy(_kn).add(new THREE.Vector3(0, -L2, 0)).addScaledVector(fwd, 0.04);
     aimBone(low, foot, _ft, amount, _id);
