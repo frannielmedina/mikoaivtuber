@@ -157,6 +157,20 @@ export class Model {
     this._currentVrmaTag = tag;
   }
 
+  /**
+   * Play a one-shot VRMA `times` times in a row (e.g. 5 spins for a sub). Resolves when the last
+   * run has finished. `shouldStop` lets a caller cancel the remaining runs.
+   */
+  public async playVrmaRepeat(tag: string, times: number, shouldStop?: () => boolean): Promise<void> {
+    for (let i = 0; i < times; i++) {
+      if (shouldStop?.() || !this.vrm || !this.mixer) return;
+      await this.playVrma(tag);
+      const action = this._vrmaActions.get(tag);
+      const seconds = action ? action.getClip().duration : 3;
+      await new Promise((r) => setTimeout(r, Math.max(400, (seconds - 0.15) * 1000)));
+    }
+  }
+
   /** Fade the current VRMA animation (if any) back into the idle loop. */
   public stopVrma(): void {
     const current = this._currentVrma;
