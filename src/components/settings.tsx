@@ -711,32 +711,7 @@ export const SettingsContent = (props: Props) => {
                   </div>
                   <ol className="text-sm text-text-primary/70 mb-12 pl-20 list-decimal space-y-4">
                     <li>
-                      Register a free app at{" "}
-                      <Link
-                        url="https://dev.twitch.tv/console/apps"
-                        label="dev.twitch.tv/console/apps"
-                      />
-                      . Any name works; set the OAuth Redirect URL to{" "}
-                      <code className="bg-surface3 px-4 rounded-4">http://localhost</code>{" "}
-                      (or anything — it&apos;s not used by this flow). Copy the{" "}
-                      <strong>Client ID</strong> it gives you into the field
-                      below.
-                    </li>
-                    <li>
-                      Generate a token with these scopes:{" "}
-                      <code className="bg-surface3 px-4 rounded-4">
-                        moderator:read:followers channel:read:subscriptions bits:read
-                        channel:manage:polls channel:manage:predictions
-                      </code>{" "}
-                      — e.g. at{" "}
-                      <Link
-                        url="https://twitchtokengenerator.com/"
-                        label="twitchtokengenerator.com"
-                      />{" "}
-                      (choose &quot;Bot Chat Token&quot;, then check those
-                      scopes plus chat if you want one token for both). Paste
-                      it into the <strong>OAuth Token</strong> field above,
-                      in the Twitch Integration section.
+                      Use <strong>Login on Twitch</strong> above. It requests every permission alerts need.
                     </li>
                     <li>Enable alerts below, then hit Connect to Twitch above.</li>
                     <li>
