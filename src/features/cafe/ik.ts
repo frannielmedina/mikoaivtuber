@@ -135,14 +135,13 @@ export function sitLegs(vrm: VRM, forward: THREE.Vector3, amount: number) {
 
     const tilt = 0.1; // thighs slope slightly down toward the knee
     _kn.copy(hip).addScaledVector(fwd, L1 * Math.cos(tilt)).add(_ft.set(0, -L1 * Math.sin(tilt), 0));
-    // Bring the knees slightly toward the body's midline (≈3.5% of thigh length each) so the lap is
-    // less open. Kept small on purpose: the thighs are only ~4 cm apart at the hips, more would make them intersect.
+    // Bring the knees together (≈12% of thigh length each) so nothing under the skirt shows while seated.
     const other = bone(vrm, side === "left" ? "rightUpperLeg" : "leftUpperLeg");
     if (other) {
       other.getWorldPosition(_in).sub(hip);
       _in.y = 0;
       _in.addScaledVector(fwd, -_in.dot(fwd));
-      if (_in.lengthSq() > 1e-8) _kn.addScaledVector(_in.normalize(), L1 * 0.035);
+      if (_in.lengthSq() > 1e-8) _kn.addScaledVector(_in.normalize(), L1 * 0.12);
     }
     aimBone(up, low, _kn, amount, _id);
     _ft.copy(_kn).add(new THREE.Vector3(0, -L2, 0)).addScaledVector(fwd, 0.04);

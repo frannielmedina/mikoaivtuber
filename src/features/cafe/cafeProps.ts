@@ -264,6 +264,8 @@ export class Connect4Board3D {
     this.discs = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff }), ROWS * COLS);
     this.discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.discs.frustumCulled = false;
+    // Create the colour buffer before the first render: otherwise the shader can compile without it (white discs).
+    for (let i = 0; i < ROWS * COLS; i++) this.discs.setColorAt(i, this.col.setHex(0xffffff));
     this.group.add(this.discs);
     this.hideAll();
 

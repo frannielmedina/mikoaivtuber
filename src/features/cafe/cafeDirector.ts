@@ -83,6 +83,7 @@ export class CafeDirector {
   private _desiredSpeed = 0;
   private _yawGoal: number | null = null;
   private _sitAmt = 0;
+  private _lean = 0;
   private _seat: Seat | null = null;
   private _twist = 0;
   private _twistK = 0;
@@ -242,7 +243,9 @@ export class CafeDirector {
 
   private updateShotLogic() {
     const speaking = !!this._model?.isSpeaking;
-    if (this._busy || speaking) {
+    if (this._activity === "clip") {
+      this._closeup = false; // stay on the projector while she gives the shoutout
+    } else if (this._busy || speaking) {
       this._closeup = true;
       this._idleSince = performance.now();
     } else if (this._closeup) {
@@ -284,6 +287,7 @@ export class CafeDirector {
     this._arms.right = null;
     this._twistK = 0;
     this._headPitch = 0;
+    this._lean = 0;
 
     const toCam = Math.atan2(cam.position.x - this._pos.x, cam.position.z - this._pos.y);
 
@@ -701,12 +705,12 @@ export class CafeDirector {
     this.cafe.handCup.position.set(r.x, r.y - 0.04, r.z);
   }
 
-  /** Sit on the window bench and pat the cat; the camera moves in to show it. */
+  /** Stand next to the window bench and pat the cat; the camera moves in to show it. */
   private buildCat(): { steps: Step[]; base: BaseShot; setup?: () => void } | null {
-    const seat = this.cafe.seats.find((s) => s.id === "bench");
-    if (!seat) return null;
     const cafe = this.cafe;
     const cat = (cafe as any)._cat as THREE.Group | undefined;
+    const spot = { x: 0.9, z: -2.88 };
+    const yaw = -1.42; // side-on to the camera, cat at her right hand
     let t0 = 0;
     const pat: Step = {
       name: "pat",
@@ -727,15 +731,10 @@ export class CafeDirector {
         target.x += Math.sin(w * t) * 0.07;
         target.y += 0.012 * (1 + Math.sin(w * t * 2));
         target.z += Math.cos(w * t) * 0.015;
-        const restSide = side === "left" ? "right" : "left";
-        const hip = this._hips;
-        const lap = new THREE.Vector3(hip.x + this._fwd.x * 0.25, seat.topY + 0.17, hip.z + this._fwd.z * 0.25).addScaledVector(
-          this._left,
-          restSide === "left" ? 0.14 : -0.14
-        );
         const gPat = this.goal(target, side, 0.9);
-        const gLap = this.goal(lap, restSide);
-        this.setArms(side === "left" ? gPat : gLap, side === "left" ? gLap : gPat);
+        this.setArms(side === "left" ? gPat : null, side === "right" ? gPat : null);
+        this._yawGoal = yaw;
+        this._lean = 0.5;
         this._headPitch = 0.32;
         this._twistK = 0;
         if (cat) cat.rotation.z = Math.sin(w * t) * 0.03; // the cat leans into the hand
@@ -748,7 +747,10 @@ export class CafeDirector {
       },
     };
     return {
-      steps: [this.stepApproach(seat), this.stepSit(seat), pat, this.stepStand(seat)],
+      steps: [
+        this.stepWalk(() => this.planPath({ x: this._pos.x, z: this._pos.y }, spot), { yaw, speed: Math.min(this._cfg.walkSpeed, 0.9) }),
+        pat,
+      ],
       base: "wide",
       setup: () =>
         this._cleanups.push(() => {
@@ -1011,6 +1013,7 @@ export class CafeDirector {
     const goal = clamp(angleDiff(this._yaw, toCam), -1.1, 1.1) * k;
     this._twist += (goal - this._twist) * (1 - Math.exp(-5 * dt));
     a.twist = this._twist;
+    a.lean += (this._lean - a.lean) * (1 - Math.exp(-5 * dt));
     a.headPitch += ((this._closeup ? 0 : this._headPitch) - a.headPitch) * (1 - Math.exp(-6 * dt));
   }
 

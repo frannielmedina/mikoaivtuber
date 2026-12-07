@@ -25,6 +25,7 @@ export class BodyActions {
   sitForward = new THREE.Vector3(0, 0, 1);
   twist = 0; // radians the upper body turns (about the vertical axis) away from the hips
   headPitch = 0; // radians, + = look down
+  lean = 0; // radians, forward bend of the spine
   leanRoll = 0; // radians, sideways lean of the spine
   private _goals: { left: ArmGoal | null; right: ArmGoal | null } = { left: null, right: null };
   private _w = { left: 0, right: 0 };
@@ -65,6 +66,10 @@ export class BodyActions {
       this.pre("spine", 0, this.twist * 0.4 * b, this.leanRoll * 0.5 * b);
       this.pre("chest", 0, this.twist * 0.4 * b, this.leanRoll * 0.5 * b);
       this.pre("head", 0, this.twist * 0.2 * b, 0);
+    }
+    if (Math.abs(this.lean) > 0.001) {
+      this.pre("spine", this._sx * this.lean * 0.6 * b, 0, 0);
+      this.pre("chest", this._sx * this.lean * 0.4 * b, 0, 0);
     }
     if (Math.abs(this.headPitch) > 0.001) this.pre("head", this._sx * this.headPitch * b, 0, 0);
 
