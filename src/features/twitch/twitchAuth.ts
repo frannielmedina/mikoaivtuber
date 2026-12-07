@@ -7,6 +7,7 @@ export const TWITCH_SCOPES = [
   "bits:read", // cheer alerts
   "channel:manage:polls",
   "channel:manage:predictions",
+  "channel:read:ads", // ad break card (reads your dashboard ad schedule + ad break events)
 ];
 
 export const STATE_KEY = "twitchAuthState";

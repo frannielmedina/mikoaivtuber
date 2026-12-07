@@ -9,6 +9,7 @@
 //      moderator:read:followers   (follow alerts)
 //      channel:read:subscriptions (sub / resub / streak alerts)
 //      bits:read                  (bits / cheer alerts)
+//      channel:read:ads           (ad break card: schedule + ad_break.begin)
 //      channel:manage:polls       (poll display + creation via /poll)
 //      channel:manage:predictions (prediction display + creation via /prediction)
 //    (raids need no extra scope beyond a valid user token)
@@ -20,8 +21,12 @@ const EVENTSUB_WS_URL = "wss://eventsub.wss.twitch.tv/ws";
 
 export type EventSubHandlers = {
   onFollow: (displayName: string) => void;
-  onRaid: (fromDisplayName: string, viewers: number) => void;
+  onRaid: (fromDisplayName: string, viewers: number, fromLogin: string) => void;
   onSub: (displayName: string, tier: string) => void;
+  // Someone gifted `total` subs (one event per gift purchase, not per recipient).
+  onGiftSub?: (gifterName: string, total: number, tier: string) => void;
+  // A real ad break just started (automatic or run by hand).
+  onAdBreakBegin?: (durationSeconds: number, startedAtMs: number) => void;
   // streakMonths is null if the subscriber chose not to share it — in that
   // case this fires as a plain resub instead of a streak alert.
   onResub: (displayName: string, cumulativeMonths: number, streakMonths: number | null) => void;
@@ -216,6 +221,8 @@ export class EventSubClient {
         broadcasterCondition
       ),
       createSubscription(clientId, token, sessionId, "channel.cheer", "1", broadcasterCondition),
+      createSubscription(clientId, token, sessionId, "channel.subscription.gift", "1", broadcasterCondition),
+      createSubscription(clientId, token, sessionId, "channel.ad_break.begin", "1", broadcasterCondition),
       createSubscription(clientId, token, sessionId, "channel.poll.begin", "1", broadcasterCondition),
       createSubscription(clientId, token, sessionId, "channel.poll.progress", "1", broadcasterCondition),
       createSubscription(clientId, token, sessionId, "channel.poll.end", "1", broadcasterCondition),
@@ -250,7 +257,11 @@ export class EventSubClient {
         this.handlers.onFollow(event.user_name);
         break;
       case "channel.raid":
-        this.handlers.onRaid(event.from_broadcaster_user_name, Number(event.viewers) || 0);
+        this.handlers.onRaid(
+          event.from_broadcaster_user_name,
+          Number(event.viewers) || 0,
+          event.from_broadcaster_user_login || event.from_broadcaster_user_name
+        );
         break;
       case "channel.subscribe":
         // Gift subs also fire channel.subscribe — skip those here, gifted
@@ -258,6 +269,19 @@ export class EventSubClient {
         if (!event.is_gift) {
           this.handlers.onSub(event.user_name, event.tier);
         }
+        break;
+      case "channel.subscription.gift":
+        this.handlers.onGiftSub?.(
+          event.is_anonymous ? "An anonymous gifter" : event.user_name,
+          Number(event.total) || 1,
+          event.tier
+        );
+        break;
+      case "channel.ad_break.begin":
+        this.handlers.onAdBreakBegin?.(
+          Number(event.duration_seconds) || 60,
+          Date.parse(event.started_at) || Date.now()
+        );
         break;
       case "channel.subscription.message": {
         const streak: number | null =

@@ -10,6 +10,7 @@ export type TwitchMessage = {
   emotesTag?: string;      // raw emotes tag value, e.g. "25:0-4/112291:6-15"
   roomId?: string;         // numeric Twitch channel id (room-id tag) — used to load 7TV/BTTV/FFZ emotes
   badgeImages?: TwitchBadge[]; // CDN URLs + names for all badges the user has
+  bits?: number;           // `bits` IRC tag: this message was sent with a cheer
 };
 
 export type TwitchBadge = {
@@ -264,6 +265,7 @@ export class TwitchClient {
           roomId: tags["room-id"] || undefined,
           // Parse badge CDN URLs (subscriber, bits, VIP, partner, etc.)
           badgeImages: parseBadgeImages(badgesStr),
+          bits: tags["bits"] ? Number(tags["bits"]) || undefined : undefined,
         };
 
         // Commands — only mods and broadcaster
