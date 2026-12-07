@@ -271,6 +271,12 @@ export class Model {
     //    look-at continue working perfectly throughout.
     if (this.vrm) {
       applyPoseOverride(this.vrm);
+      // Seated skirt: pose the raw bones now, then keep the skirt roots at the waist
+      // (they hang off the thigh bones). vrm.update() below repeats humanoid.update() harmlessly.
+      if (this.actions?.active) {
+        this.vrm.humanoid?.update();
+      }
+      this.actions?.applySkirtRoots();
     }
 
     // 5. VRM final update: spring bones, look-at applier, etc.
