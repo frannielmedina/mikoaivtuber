@@ -8,6 +8,7 @@ import { ArmGoal } from "./actionController";
 import { BOARD_TOP_Y } from "./cafeProps";
 import { Connect4Session, gameManager } from "../games/gameManager";
 import { Clip, projectorStore } from "../projector/projectorStore";
+import { effectsBus, EffectEvent } from "../effects/effectsBus";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CafeDirector = the "film crew + choreographer" for the cafe scene.
@@ -134,6 +135,58 @@ export class CafeDirector {
     gameManager.subscribe((s) => this.onGame(s));
     projectorStore.subscribe(() => this.syncProjector());
     projectorStore.onRequest((c) => this.onClipRequest(c));
+    effectsBus.on((e) => this.onEffect(e));
+  }
+
+  // ───────────────────────── Twitch effects (confetti / bits rain / spins) ─────────────────────────
+  private _spinRun = 0;
+
+  private onEffect(e: EffectEvent): boolean {
+    if (e.type === "spin") return this.celebrateSpin(e.times);
+    if (!this._active) return false; // only the cafe has these effects
+    if (e.type === "confetti") {
+      this.cafe.confetti.start(e.seconds);
+      return true;
+    }
+    if (e.type === "bitsRain") {
+      this.cafe.bitsRain.start(e.bits);
+      return true;
+    }
+    return false;
+  }
+
+  /** Spin on the spot `times` times. In the cafe she first stops walking / stands up so it doesn't look like skating. */
+  private celebrateSpin(times: number): boolean {
+    const model = this._model;
+    if (!model?.vrm) return false;
+    const run = ++this._spinRun;
+    const cancelled = () => run !== this._spinRun;
+    const busyWithClip = this._activity === "clip" || this._activity === "game";
+    if (!this._active || busyWithClip) {
+      model.playVrmaRepeat("spin", times, cancelled).catch(() => {});
+      return true;
+    }
+    let done = false;
+    let t0 = 0;
+    this.startSteps(
+      "celebrate",
+      [
+        ...this.standFirst(),
+        {
+          name: "spin",
+          enter: () => {
+            t0 = now();
+            model
+              .playVrmaRepeat("spin", times, cancelled)
+              .catch(() => {})
+              .finally(() => (done = true));
+          },
+          run: () => done || cancelled() || now() - t0 > 60,
+        },
+      ],
+      "wide"
+    );
+    return true;
   }
 
   // ───────────────────────────── wiring ─────────────────────────────

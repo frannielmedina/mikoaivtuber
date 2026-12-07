@@ -17,6 +17,7 @@ import {
   toonGradient,
 } from "./toon";
 import { TimeOfDay } from "./cafeConfig";
+import { BitsRain, ConfettiRain } from "./cafeEffects";
 import { bakeGroup, BOARD_TOP_Y, Connect4Board3D, Hearts, makeCup, ProjectorRig, Tray } from "./cafeProps";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -107,6 +108,8 @@ export class CafeScene {
   readonly projector = new ProjectorRig();
   readonly board = new Connect4Board3D();
   readonly hearts = new Hearts();
+  readonly confetti = new ConfettiRain();
+  readonly bitsRain = new BitsRain();
   /** Where a hand lands when patting the cat (its back). */
   readonly catSpot = new THREE.Vector3(0.5, 0.68, -3.2);
   /** Counter: where she stands to make coffee, and the espresso machine's front. */
@@ -184,7 +187,7 @@ export class CafeScene {
   /** Interactive props. All flagged `dynamic` so mergeStatics leaves them alone. */
   private buildProps() {
     const g = this.group;
-    const props = [this.tray.group, this.handCup, this.projector.group, this.board.group, this.hearts.group];
+    const props = [this.tray.group, this.handCup, this.projector.group, this.board.group, this.hearts.group, this.confetti.group, this.bitsRain.group];
     props.forEach((p) => {
       p.userData.dynamic = true;
       g.add(p);
@@ -327,6 +330,8 @@ export class CafeScene {
     this.projector.update(dt);
     this.board.update(dt);
     this.hearts.update(dt);
+    this.confetti.update(dt);
+    this.bitsRain.update(dt);
 
     // Cat breathing
     if (this._cat) {
