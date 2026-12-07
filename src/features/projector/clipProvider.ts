@@ -1,5 +1,5 @@
 import { Clip } from "./projectorStore";
-import { resolveMedia } from "./mediaSource";
+import { MediaSrc, resolveMedia } from "./mediaSource";
 
 // Where `!so` gets its clips from: the broadcaster's (or a named channel's) own clips via
 // Twitch Helix — using the same Client ID + token already used for alerts — plus any
@@ -8,24 +8,49 @@ import { resolveMedia } from "./mediaSource";
 const HELIX = "https://api.twitch.tv/helix";
 const cleanToken = (t: string) => t.replace(/^oauth:/i, "").trim();
 
-async function helix(path: string, clientId: string, token: string) {
+// Which Client ID a token belongs to (asked once per token, then remembered).
+const ownerCache = new Map<string, string>();
+
+export async function helix(path: string, clientId: string, token: string) {
   // Helix rejects a token paired with another app's Client ID, so ask Twitch which one it belongs to.
-  const owner = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: `OAuth ${cleanToken(token)}` } })
-    .then((r) => (r.ok ? r.json() : null))
-    .catch(() => null);
+  const tok = cleanToken(token);
+  let owner = ownerCache.get(tok);
+  if (!owner) {
+    const v = await fetch("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: `OAuth ${tok}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (v?.client_id) {
+      owner = v.client_id as string;
+      ownerCache.set(tok, owner);
+    }
+  }
   const res = await fetch(`${HELIX}${path}`, {
-    headers: { "Client-Id": owner?.client_id || clientId, Authorization: `Bearer ${cleanToken(token)}` },
+    headers: { "Client-Id": owner || clientId, Authorization: `Bearer ${tok}` },
   });
   if (!res.ok) throw new Error(`Helix ${res.status}`);
   return res.json();
 }
 
+// Old-style clip thumbnails ".../<id>-preview-480x272.jpg" sit next to the clip's .mp4. A direct
+// <video> autoplays reliably (it falls back to muted if the browser insists); the Twitch embed is
+// kept as the fallback for clips whose thumbnail doesn't follow that pattern or whose file won't load.
+function mp4FromThumbnail(url?: string): string | null {
+  const m = (url ?? "").match(/^(.*)-preview-\d+x\d+\.jpg$/i);
+  return m ? `${m[1]}.mp4` : null;
+}
+
 function toClip(c: any): Clip | null {
   if (!c?.id) return null;
   const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
+  const embed: MediaSrc = {
+    kind: "iframe",
+    src: `https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.id)}&parent=${host}&autoplay=true&muted=false`,
+  };
+  const mp4 = mp4FromThumbnail(c.thumbnail_url);
   return {
     id: c.id,
-    media: { kind: "iframe", src: `https://clips.twitch.tv/embed?clip=${encodeURIComponent(c.id)}&parent=${host}&autoplay=true&muted=false` },
+    media: mp4 ? { kind: "video", src: mp4 } : embed,
+    fallback: mp4 ? embed : undefined,
     title: c.title,
     by: c.broadcaster_name,
     duration: typeof c.duration === "number" ? c.duration : undefined,

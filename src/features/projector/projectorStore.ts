@@ -11,7 +11,7 @@ import { MediaSrc } from "./mediaSource";
 // or Twitch is connected and there are clips to show.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type Clip = { id: string; media: MediaSrc; title?: string; by?: string; duration?: number };
+export type Clip = { id: string; media: MediaSrc; /** used if `media` fails to play */ fallback?: MediaSrc; title?: string; by?: string; duration?: number };
 export type ClipPhase = "idle" | "requested" | "playing";
 export type Quad = { x: number; y: number }[]; // normalised 0..1 (TL, TR, BR, BL)
 
@@ -36,7 +36,9 @@ class ProjectorStore {
     return this.s;
   }
   get available() {
-    return !!this.s.source || this.s.phase !== "idle" || (this.s.twitchConnected && this.s.hasClips);
+    // The screen rolls down for a clip (or a permanent source) and rolls back up as soon as the
+    // clip is over: it must not stay down just because clips exist.
+    return !!this.s.source || this.s.phase !== "idle";
   }
 
   subscribe(fn: () => void): () => void {
@@ -86,8 +88,10 @@ class ProjectorStore {
   beginPlayback() {
     if (this.s.phase !== "requested") return;
     this.set({ phase: "playing" });
-    const secs = (this.s.clip?.duration ? this.s.clip.duration + 2 : this.s.maxClipSeconds) + 1;
-    this.timer = setTimeout(() => this.finishClip(), Math.min(secs, this.s.maxClipSeconds + 3) * 1000);
+    // Direct videos end themselves (onEnded). Embeds can't tell us, so use the clip's length plus
+    // a little for buffering; the max is only a safety net when the length is unknown.
+    const secs = this.s.clip?.duration ? this.s.clip.duration + 2.5 : this.s.maxClipSeconds;
+    this.timer = setTimeout(() => this.finishClip(), Math.min(secs, this.s.maxClipSeconds + 30) * 1000);
   }
 
   /** Clip over (video ended, or the safety timer ran out). */
