@@ -17,6 +17,7 @@ export type ArmGoal = { target: THREE.Vector3; hint: THREE.Vector3 };
 export class BodyActions {
   private _vrm: VRM;
   private _skirt: SeatedSkirt; // keeps the skirt spring-bones sane while the legs are folded for sitting
+  private _bodyBlend = 1;
   private _sx: number; // VRM0 mirror sign — only used for the head nod, which is bone-local
 
   // set by the director
@@ -53,6 +54,7 @@ export class BodyActions {
       this._w[s] += ((this._goals[s] ? 1 : 0) - this._w[s]) * k;
     }
     const b = bodyBlend;
+    this._bodyBlend = b;
 
     if (this.sit > 0.001) sitLegs(vrm, this.sitForward, this.sit * b);
     // Runs every frame (cheap no-op once standing) so the skirt settings fade back when she gets up.
@@ -71,6 +73,14 @@ export class BodyActions {
       const w = this._w[s] * b;
       if (w > 0.01 && g) reachArm(vrm, s, g.target, g.hint, w);
     }
+  }
+
+  /**
+   * Second half of the seated-skirt fix: must run after vrm.humanoid.update() and before vrm.update()
+   * (the skirt roots hang off the RAW thigh bones, which only get posed in humanoid.update()).
+   */
+  applySkirtRoots() {
+    this._skirt.follow(this.sit * this._bodyBlend);
   }
 
   private pre(name: string, x: number, y: number, z: number) {

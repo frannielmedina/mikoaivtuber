@@ -17,6 +17,12 @@ import { VRM, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere } from "@p
 //     it drapes over the thighs instead of snapping back to the "standing" shape;
 //   • steer gravity per chain: front → forward over the lap, back → behind her,
 //     sides → straight down.
+//   • (the big one) the skirt's FRONT/BACK root bones are children of the thigh
+//     bones, so raising a thigh also carries the front of the skirt up around the
+//     hip joint — it ends up at belly height and leaves the pelvis uncovered.
+//     `follow()` keeps those roots at the waist (they follow the hips), lifts the
+//     front a little so the cloth sits on top of the thighs, and lets the chains
+//     point along the thighs. It must run AFTER humanoid.update() (see model.ts).
 // Models without "skirt" spring bones (or without thigh colliders) are untouched.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -29,7 +35,34 @@ const SEATED = {
   backBack: 0.8, // back gravity pushes this much backward (relative to "down" = 1)
 };
 
+// Skirt root bones that hang off a thigh (metres at the reference thigh length of 0.353 m).
+const ROOT = {
+  frontLift: 0.14, // raise the front of the skirt so the cloth rests on top of the thigh
+  backLift: 0.08,
+  frontRot: 0, // 0 = chain follows the thigh (lies along the lap), 1 = follows the hips (hangs down)
+  backRot: 0.2,
+};
+const REF_THIGH = 0.353;
+
 type Kind = "front" | "back" | "side";
+
+type Root = {
+  node: THREE.Object3D;
+  restPos: THREE.Vector3;
+  restQ: THREE.Quaternion;
+  hipsRel: THREE.Matrix4; // root's matrix relative to the hips at rest
+  back: boolean;
+};
+
+const _mt = new THREE.Matrix4();
+const _mh = new THREE.Matrix4();
+const _pi = new THREE.Matrix4();
+const _l = new THREE.Matrix4();
+const _p1 = new THREE.Vector3();
+const _p2 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _sc = new THREE.Vector3();
 
 export class SeatedSkirt {
   private _joints: any[] = [];
@@ -37,11 +70,35 @@ export class SeatedSkirt {
   private _base: { s: number; g: number; h: number; d: number; dir: THREE.Vector3 }[] = [];
   private _extras: { shape: VRMSpringBoneColliderShapeSphere; y: number }[] = [];
   private _dirty = false;
+  private _rootsDirty = false;
   private _tmp = new THREE.Vector3();
+  private _hips: THREE.Object3D | null = null;
+  private _roots: Root[] = [];
+  private _legScale = 1;
 
   constructor(vrm: VRM) {
     const mgr: any = (vrm as any).springBoneManager;
     if (!mgr?.joints) return;
+
+    // Skirt root bones that are parented to a thigh (rest pose is captured now, at load time).
+    const hips = vrm.humanoid?.getRawBoneNode("hips") ?? null;
+    if (hips) {
+      this._hips = hips;
+      vrm.scene.updateMatrixWorld(true);
+      const hipsInv = hips.matrixWorld.clone().invert();
+      hips.traverse((n) => {
+        if (!/skirt/i.test(n.name) || !n.parent || !/upperleg/i.test(n.parent.name)) return;
+        this._roots.push({
+          node: n,
+          restPos: n.position.clone(),
+          restQ: n.quaternion.clone(),
+          hipsRel: new THREE.Matrix4().multiplyMatrices(hipsInv, n.matrixWorld),
+          back: /back/i.test(n.name),
+        });
+      });
+      const lower = vrm.humanoid?.getRawBoneNode("leftLowerLeg");
+      if (lower) this._legScale = lower.position.length() / REF_THIGH || 1;
+    }
 
     mgr.joints.forEach((j: any) => {
       const name: string = j.bone?.name ?? "";
@@ -83,6 +140,43 @@ export class SeatedSkirt {
       }
     }
     this.apply(0, new THREE.Vector3(0, 0, 1));
+  }
+
+  /**
+   * Keep the front/back skirt roots at the waist while seated (instead of riding up with the thighs).
+   * Call AFTER `vrm.humanoid.update()` (so the raw thigh bones are posed) and BEFORE `vrm.update()`.
+   */
+  follow(sit: number) {
+    if (!this._roots.length || !this._hips) return;
+    if (sit <= 0.001 && !this._rootsDirty) return;
+    this._rootsDirty = sit > 0.001;
+    const s = Math.min(1, Math.max(0, sit));
+    const hips = this._hips;
+
+    for (const r of this._roots) {
+      const n = r.node;
+      n.position.copy(r.restPos);
+      n.quaternion.copy(r.restQ);
+      if (s <= 0.001) {
+        n.updateMatrixWorld(true);
+        continue;
+      }
+      // pose as if it followed the thigh (default), and as if it followed the hips
+      n.parent!.updateWorldMatrix(true, false);
+      n.updateMatrixWorld(true);
+      _mt.copy(n.matrixWorld).decompose(_p1, _q1, _sc);
+      hips.updateWorldMatrix(true, false);
+      _mh.multiplyMatrices(hips.matrixWorld, r.hipsRel).decompose(_p2, _q2, _sc);
+
+      _p1.lerp(_p2, s); // waist position stays on the hips
+      _q1.slerp(_q2, (r.back ? ROOT.backRot : ROOT.frontRot) * s);
+      _p1.y += (r.back ? ROOT.backLift : ROOT.frontLift) * this._legScale * s;
+
+      _l.compose(_p1, _q1, _sc);
+      _pi.copy(n.parent!.matrixWorld).invert();
+      _l.premultiply(_pi).decompose(n.position, n.quaternion, _sc);
+      n.updateMatrixWorld(true);
+    }
   }
 
   /** sit: 0 standing … 1 seated. forward: world direction her thighs point (y ignored). */
