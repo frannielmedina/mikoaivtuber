@@ -81,7 +81,12 @@ import {
   fireResubAlert,
   fireStreakAlert,
   fireBitsAlert,
+  fireGiftSubAlert,
+  registerAlertPromptSender,
 } from "@/features/twitch/twitchAlerts";
+import { topCaptionStore } from "@/features/alerts/topCaptionStore";
+import { registerTestRunners } from "@/features/alerts/alertTests";
+import { TopCaptionOverlay } from "@/components/topCaptionOverlay";
 import { EmoteWallOverlay } from "@/components/emoteWallOverlay";
 import { spawnFromChat, setChannelEmotes } from "@/features/emoteWall/emoteWallQueue";
 import { extractEmojis } from "@/features/emoteWall/emojiDetect";
@@ -685,8 +690,25 @@ function Home() {
     projectorStore.setClipAvailability(manualClips.length + channelClips.length > 0, twitchConnected);
   }, [manualClips.length, channelClips.length, twitchConnected]);
 
-  // `!so` / `!so <channel>`: Miko walks to the screen and a random clip plays. Kept in a ref so the
-  // Twitch handler (created once per connection) always sees the latest settings.
+  // Picks a clip and asks the projector to play it (Miko walks to the screen, the screen rolls down,
+  // the clip autoplays, the screen rolls back up when it ends). Resolves true if a clip was queued.
+  // Kept in a ref so the Twitch handlers (created once per connection) always see the latest settings.
+  const playShoutoutClipRef = useRef<(login?: string) => Promise<boolean>>(async () => false);
+  playShoutoutClipRef.current = async (login) => {
+    let pool: Clip[] = [];
+    if (login && twitchConfig.oauthToken) {
+      pool = await fetchClipsForLogin(twitchConfig.clientId ?? "", twitchConfig.oauthToken, login);
+    }
+    if (!pool.length) pool = login ? manualClips : [...channelClips, ...manualClips];
+    const clip = pickRandom(pool);
+    if (!clip) {
+      console.warn("[Projector] !so: no clips found (check the OAuth token, or that the channel has clips)");
+      return false;
+    }
+    return projectorStore.requestClip(clip);
+  };
+
+  // `!so` / `!so <channel>`
   const soCooldownRef = useRef(0);
   const shoutoutRef = useRef<(text: string, mod: boolean) => boolean>(() => false);
   shoutoutRef.current = (text, mod) => {
@@ -697,14 +719,7 @@ function Home() {
     soCooldownRef.current = Date.now();
     const login = m[1];
     (async () => {
-      let pool: Clip[] = [];
-      if (login && twitchConfig.oauthToken) {
-        pool = await fetchClipsForLogin(twitchConfig.clientId ?? "", twitchConfig.oauthToken, login);
-      }
-      if (!pool.length) pool = login ? manualClips : [...channelClips, ...manualClips];
-      const clip = pickRandom(pool);
-      if (clip) projectorStore.requestClip(clip);
-      else console.warn("[Projector] !so: no clips found (check the OAuth token, or that the channel has clips)");
+      await playShoutoutClipRef.current(login);
       if (login) {
         sendPromptStable(
           `[Shoutout] Give a short, cheerful shoutout to the Twitch streamer ${login}: say that you follow them and invite chat to follow too at twitch.tv/${login}.`
@@ -712,6 +727,54 @@ function Home() {
       }
     })();
     return true;
+  };
+
+  // ── Raid: welcome → presentation → automatic shoutout ──────────────────────
+  //  1. alert + "WELCOME RAIDERS~!" caption at the top (gone after 30 s), Miko waves
+  //  2. Miko thanks the raiders and presents the raiding streamer
+  //  3. she walks to the projector for a shoutout clip of their channel; the caption
+  //     "CHECK OUT <NAME>~!" stays until that clip has finished
+  const raidSequenceRef = useRef<(name: string, login: string, viewers: number) => void>(() => {});
+  raidSequenceRef.current = (name, login, viewers) => {
+    (async () => {
+      fireRaidAlert(name, viewers);
+      topCaptionStore.show("raid-welcome", "WELCOME RAIDERS~!", 30000);
+      viewer.model?.playVrma("wave").catch(() => {});
+
+      await sendChatRef.current(
+        `[Twitch Raid] ${name} just raided the channel with ${viewers} ${viewers === 1 ? "viewer" : "viewers"}! Welcome the raiders warmly and thank ${name} by name, then give a short, excited introduction of ${name} as if you were presenting them to chat (only mention things you actually know; do not invent facts about them). A few sentences at most.`
+      );
+
+      // wait for any other clip that is on the projector right now
+      for (let i = 0; i < 60 && projectorStore.state.phase !== "idle"; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+
+      const id = "raid-shoutout";
+      const label = `CHECK OUT ${name.toUpperCase()}~!`;
+      soCooldownRef.current = Date.now();
+      const queued = await playShoutoutClipRef.current(login);
+      if (queued) {
+        topCaptionStore.show(id, label); // stays until the clip is over
+        let started = false;
+        const done = () => {
+          clearTimeout(safety);
+          unsub();
+          topCaptionStore.hide(id);
+        };
+        const unsub = projectorStore.subscribe(() => {
+          const phase = projectorStore.state.phase;
+          if (phase === "playing") started = true;
+          if (started && phase === "idle") done();
+        });
+        const safety = setTimeout(done, (projectorStore.state.maxClipSeconds + 60) * 1000);
+      } else {
+        topCaptionStore.show(id, label, 15000); // no clip to show: keep it up briefly
+      }
+      sendChatRef.current(
+        `[Shoutout] Give a short, cheerful shoutout to the Twitch streamer ${name} who just raided: say that you follow them and invite chat to follow too at twitch.tv/${login}.`
+      ).catch(() => {});
+    })().catch((e) => console.error("[Raid] sequence failed", e));
   };
 
   // ── Chat games (Connect 4) ────────────────────────────────────────────────
@@ -736,9 +799,13 @@ function Home() {
     [sendPromptStable]
   );
 
-  const { startAdCountdown } = useAdBreak({
+  const { startAdCountdown, handleAdBreakBegin } = useAdBreak({
     config: adBreakConfig,
     isTwitchActive: () => twitchConfig.enabled && twitchConnected,
+    getAuth: () =>
+      twitchConfig.clientId && twitchConfig.oauthToken && twitchBroadcasterIdRef.current
+        ? { clientId: twitchConfig.clientId, token: twitchConfig.oauthToken, broadcasterId: twitchBroadcasterIdRef.current }
+        : null,
     sendPrompt: sendPromptStable,
   });
 
@@ -805,10 +872,23 @@ function Home() {
     () => fireFollowAlert("TestFollower", sendPromptStable),
     [sendPromptStable]
   );
+  // The full raid sequence, using your own channel as the "raider" so clips exist to show.
   const handleTestRaid = useCallback(
-    () => fireRaidAlert("TestRaider", 25, sendPromptStable),
-    [sendPromptStable]
+    () => raidSequenceRef.current(twitchConfig.channel || "TestRaider", twitchConfig.channel || "twitch", 25),
+    [twitchConfig.channel]
   );
+  useEffect(() => {
+    registerAlertPromptSender(sendPromptStable);
+  }, [sendPromptStable]);
+  useEffect(() => {
+    registerTestRunners({
+      raid: handleTestRaid,
+      clip: () => {
+        soCooldownRef.current = 0;
+        shoutoutRef.current("!so", true);
+      },
+    });
+  }, [handleTestRaid]);
   const handleTestSub = useCallback(
     () => fireSubAlert("TestSubscriber", "1000", sendPromptStable),
     [sendPromptStable]
@@ -1000,8 +1080,10 @@ function Home() {
         channelLogin: twitchConfig.channel,
         handlers: {
           onFollow: (name) => fireFollowAlert(name, sendPromptStable),
-          onRaid: (name, viewers) => fireRaidAlert(name, viewers, sendPromptStable),
+          onRaid: (name, viewers, login) => raidSequenceRef.current(name, login, viewers),
           onSub: (name, tier) => fireSubAlert(name, tier, sendPromptStable),
+          onGiftSub: (name, total, tier) => fireGiftSubAlert(name, total, tier, sendPromptStable),
+          onAdBreakBegin: (seconds, startedAt) => handleAdBreakBegin(seconds, startedAt),
           onResub: (name, months, streak) => {
             if (streak !== null) {
               fireStreakAlert(name, streak, sendPromptStable);
@@ -1077,7 +1159,7 @@ function Home() {
         },
       });
     }
-  }, [twitchConfig, processTwitchQueue, handleResetCommand, startAdCountdown, sendPromptStable]);
+  }, [twitchConfig, processTwitchQueue, handleResetCommand, startAdCountdown, handleAdBreakBegin, sendPromptStable]);
 
   const handleTwitchDisconnect = useCallback(() => {
     twitchClient.disconnect();
@@ -1487,7 +1569,7 @@ function Home() {
         onMinecraftDisconnect={handleMinecraftDisconnect}
         adBreakConfig={adBreakConfig}
         onChangeAdBreakConfig={setAdBreakConfig}
-        onTestAdBreak={() => startAdCountdown()}
+        onTestAdBreak={() => startAdCountdown({ leadSeconds: 12, breakSeconds: 15 })}
         autonomousConfig={autonomousConfig}
         onChangeAutonomousConfig={setAutonomousConfig}
         autonomousActive={autonomousActive}
@@ -1552,6 +1634,9 @@ function Home() {
       {/* Top-right alert stack — ad countdown, Twitch alerts, polls, etc.
           all render here automatically by calling alertQueue.push(). */}
       <AlertOverlay />
+
+      {/* Top banner captions: "WELCOME RAIDERS~!" / "CHECK OUT <NAME>~!" */}
+      <TopCaptionOverlay captionStyle={captionStyle} />
 
       {/* Falling emotes/emojis — chat emoji, bits, and alert emote walls. */}
       <EmoteWallOverlay />
