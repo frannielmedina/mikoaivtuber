@@ -38,6 +38,7 @@ import { VisionStatus } from "@/features/vision/useVision";
 import { DiscordConfig } from "@/features/discord/discordConfig";
 import { pushTestAlert } from "@/features/alerts/alertQueue";
 import { AdBreakConfig } from "@/features/adBreak/adBreakConfig";
+import { AlertTestPanel } from "./alertTestPanel";
 import { AutonomousConfig } from "@/features/autonomous/autonomousConfig";
 
 type Props = {
@@ -637,15 +638,18 @@ export const SettingsContent = (props: Props) => {
               />
 
               <div className="my-40">
-                <div className="my-16 typography-20 font-bold">Ad Break Countdown</div>
+                <div className="my-16 typography-20 font-bold">Ad Break Card</div>
                 <div className="p-16 bg-surface1 rounded-8">
                   <div className="text-sm text-text-primary/70 mb-12">
-                    Shows an &quot;AD STARTS IN:&quot; countdown top-right. Miko
-                    reminds viewers to subscribe when it starts, and welcomes
-                    everyone back when it hits zero — as long as Twitch is
-                    connected. Trigger it manually below, or type{" "}
-                    <code className="bg-surface3 px-4 rounded-4">!ad</code> in
-                    your Twitch chat (mods/broadcaster only).
+                    A small card in the top-right corner counts down to your next ad break, then shows
+                    &quot;ads running — back in…&quot; for as long as the break lasts. It follows the ad
+                    schedule you set in the Twitch dashboard (Settings → Stream → Ads), so snoozing or
+                    running an ad by hand updates it automatically. Miko reminds viewers to subscribe when
+                    the countdown starts and welcomes everyone back afterwards (while Twitch is connected).
+                    You can also trigger it with <code className="bg-surface3 px-4 rounded-4">!ad</code> in
+                    Twitch chat (mods/broadcaster only). Reading the schedule needs the{" "}
+                    <code className="bg-surface3 px-4 rounded-4">channel:read:ads</code> permission: if you
+                    logged in before this update, log out and log in to Twitch again.
                   </div>
                   <label className="flex items-center gap-8 cursor-pointer mb-12">
                     <input
@@ -656,10 +660,21 @@ export const SettingsContent = (props: Props) => {
                       }
                       className="w-16 h-16 accent-primary"
                     />
-                    <span>Enable ad break countdown</span>
+                    <span>Show the ad break card</span>
+                  </label>
+                  <label className="flex items-center gap-8 cursor-pointer mb-12">
+                    <input
+                      type="checkbox"
+                      checked={adBreakConfig.useTwitchSchedule !== false}
+                      onChange={(e) =>
+                        onChangeAdBreakConfig({ ...adBreakConfig, useTwitchSchedule: e.target.checked })
+                      }
+                      className="w-16 h-16 accent-primary"
+                    />
+                    <span>Follow my Twitch dashboard ad schedule</span>
                   </label>
                   <div className="mb-12">
-                    <div className="font-bold mb-4 text-sm">Countdown length (seconds)</div>
+                    <div className="font-bold mb-4 text-sm">Show the countdown this many seconds before the ad</div>
                     <input
                       type="number"
                       min={10}
@@ -670,6 +685,22 @@ export const SettingsContent = (props: Props) => {
                         onChangeAdBreakConfig({
                           ...adBreakConfig,
                           durationSeconds: Math.max(10, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="mb-12">
+                    <div className="font-bold mb-4 text-sm">Break length for !ad / when no schedule is available (seconds)</div>
+                    <input
+                      type="number"
+                      min={15}
+                      step={15}
+                      className="px-16 py-8 w-[140px] bg-surface3 hover:bg-surface3-hover rounded-8"
+                      value={adBreakConfig.fallbackBreakSeconds ?? 60}
+                      onChange={(e) =>
+                        onChangeAdBreakConfig({
+                          ...adBreakConfig,
+                          fallbackBreakSeconds: Math.max(15, Number(e.target.value) || 60),
                         })
                       }
                     />
@@ -766,12 +797,14 @@ export const SettingsContent = (props: Props) => {
                 <div className="my-16 typography-20 font-bold">Alerts</div>
                 <div className="p-16 bg-surface1 rounded-8">
                   <div className="text-sm text-text-primary/70 mb-12">
-                    Alert cards render stacked in the top-right corner of the screen.
+                    Alerts pop up in the middle near the top of the screen, one at a time (ad break and poll cards sit in the top-right corner).
                     Use this to confirm the overlay is working generally.
                   </div>
                   <TextButton onClick={pushTestAlert}>Test Alert</TextButton>
                 </div>
               </div>
+
+              <AlertTestPanel />
             </>
           )}
 

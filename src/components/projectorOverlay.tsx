@@ -14,7 +14,7 @@ import { quadToMatrix3d } from "@/features/projector/homography";
 const BASE_W = 1280;
 const BASE_H = 720;
 
-const Video = ({ media, muted, loop, onEnded }: { media: MediaSrc; muted: boolean; loop: boolean; onEnded?: () => void }) => {
+const Video = ({ media, muted, loop, onEnded, onError }: { media: MediaSrc; muted: boolean; loop: boolean; onEnded?: () => void; onError?: () => void }) => {
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -51,8 +51,9 @@ const Video = ({ media, muted, loop, onEnded }: { media: MediaSrc; muted: boolea
       muted={muted}
       loop={loop}
       playsInline
-      crossOrigin="anonymous"
+      autoPlay
       onEnded={onEnded}
+      onError={onError}
       style={{ width: "100%", height: "100%", objectFit: "contain", background: "#000" }}
     />
   );
@@ -84,9 +85,13 @@ export const ProjectorOverlay = ({ sourceAudio }: { sourceAudio: boolean }) => {
     []
   );
 
+  const [failedClip, setFailedClip] = useState<string | null>(null);
+
   const st = projectorStore.state;
   const isClip = st.phase === "playing" && !!st.clip;
-  const media = isClip ? st.clip!.media : st.source;
+  // If a clip's direct video file can't be played, switch to the Twitch embed for that clip.
+  const useFallback = isClip && !!st.clip!.fallback && failedClip === st.clip!.id;
+  const media = isClip ? (useFallback ? st.clip!.fallback! : st.clip!.media) : st.source;
 
   return (
     <div ref={host} style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", overflow: "hidden" }}>
@@ -99,7 +104,7 @@ export const ProjectorOverlay = ({ sourceAudio }: { sourceAudio: boolean }) => {
             <iframe
               key={`${isClip ? "clip" : "source"}:${media.src}`}
               src={media.src}
-              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+              allow="autoplay *; encrypted-media *; fullscreen; picture-in-picture"
               allowFullScreen
               style={{ width: "100%", height: "100%", border: 0 }}
             />
@@ -110,6 +115,7 @@ export const ProjectorOverlay = ({ sourceAudio }: { sourceAudio: boolean }) => {
               muted={isClip ? false : !sourceAudio}
               loop={!isClip}
               onEnded={isClip ? () => projectorStore.finishClip() : undefined}
+              onError={isClip ? () => (st.clip?.fallback ? setFailedClip(st.clip.id) : projectorStore.finishClip()) : undefined}
             />
           ))}
       </div>
