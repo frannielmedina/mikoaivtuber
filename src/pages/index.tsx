@@ -105,6 +105,11 @@ import { StreamerToolbar } from "@/components/streamerToolbar";
 import { StandbyScreen } from "@/components/standbyScreen";
 import { useCharacters } from "@/features/characters/useCharacters";
 import { ensureEmotionTag } from "@/features/characters/emotionPrompt";
+import {
+  BILINGUAL_INSTRUCTIONS,
+  extractTranslationTag,
+  resolveCaptionPair,
+} from "@/features/messages/bilingualCaption";
 import { ThemeId, DEFAULT_THEME, loadTheme, applyTheme } from "@/features/theme/theme";
 import { Stage } from "@/components/stage";
 import { CafeConfig, DEFAULT_CAFE_CONFIG, sanitizeCafeConfig } from "@/features/cafe/cafeConfig";
@@ -149,7 +154,19 @@ function Home() {
   const [ttsConfig, setTtsConfig] = useState<TTSConfig>(DEFAULT_TTS_CONFIG);
   const [chatProcessing, setChatProcessing] = useState(false);
   const [chatLog, setChatLog] = useState<Message[]>([]);
-  const [assistantMessage, setAssistantMessage] = useState("");
+  const [assistantMessage, setAssistantMessageRaw] = useState("");
+  // Bilingual captions: the spoken-language line shown under the English caption.
+  const [assistantSecondary, setAssistantSecondary] = useState("");
+  // Plain caption (errors, notes, English replies): no second line.
+  const setAssistantMessage = useCallback((msg: string) => {
+    setAssistantMessageRaw(msg);
+    setAssistantSecondary("");
+  }, []);
+  // Bilingual caption: English on top, spoken language below.
+  const setAssistantCaption = useCallback((main: string, sub: string) => {
+    setAssistantMessageRaw(main);
+    setAssistantSecondary(sub);
+  }, []);
   const [backgroundConfig, setBackgroundConfig] = useState<BackgroundConfig>(
     DEFAULT_BACKGROUND_CONFIG
   );
@@ -437,6 +454,38 @@ function Home() {
     []
   );
 
+  // Fallback used only when Miko speaks a non-English language but the model
+  // forgot its <EN> translation tag. Never touches TTS.
+  const translateToEnglish = useCallback(
+    async (text: string): Promise<string> => {
+      const stream = await getChatResponseStream(
+        [
+          {
+            role: "system",
+            content:
+              "You are a translator. Translate the user's message into natural English. " +
+              "Output ONLY the English translation, no notes, no quotes, no original text.",
+          },
+          { role: "user", content: text },
+        ],
+        aiConfig
+      );
+      const reader = stream.getReader();
+      let out = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) out += value;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return out.replace(/\[([a-zA-Z_ ]*?)\]/g, "").trim();
+    },
+    [aiConfig]
+  );
+
   const handleSpeakAi = useCallback(
     (
       screenplay: Screenplay,
@@ -474,7 +523,10 @@ function Home() {
       const allMessages: Message[] = [
         {
           role: "system",
-          content: buildPrompt(text) + (hasTwitchRoleTags(text) ? TWITCH_ROLE_SYSTEM_NOTE : ""),
+          content:
+            buildPrompt(text) +
+            BILINGUAL_INSTRUCTIONS +
+            (hasTwitchRoleTags(text) ? TWITCH_ROLE_SYSTEM_NOTE : ""),
         },
         ...messageLog,
       ];
@@ -549,25 +601,39 @@ function Home() {
         return;
       }
 
+      // Bilingual captions: split off the English translation (<EN>…</EN>) so
+      // TTS only ever receives the language Miko is actually speaking. If she
+      // spoke a foreign language without the tag, translate as a fallback —
+      // started now so it runs in parallel with the TTS request.
+      // The spoken text is extracted synchronously so TTS never waits on a translation.
+      const spokenResponse = extractTranslationTag(cleanedResponse).spoken;
+      const captionPairPromise = resolveCaptionPair(cleanedResponse, translateToEnglish);
+
+      if (!spokenResponse.trim()) {
+        setChatProcessing(false);
+        return;
+      }
+
       // If the model forgot its emotion tag, infer one so the avatar still reacts.
-      const aiTalks = textsToScreenplay([ensureEmotionTag(cleanedResponse)], koeiroParam);
+      const aiTalks = textsToScreenplay([ensureEmotionTag(spokenResponse)], koeiroParam);
 
       if (aiTalks.length === 0) {
         setChatProcessing(false);
         return;
       }
 
-      const displayText = cleanedResponse;
-      lastAiReplyRef.current = stripAsteriskActions(cleanedResponse);
+      lastAiReplyRef.current = stripAsteriskActions(spokenResponse);
 
       await new Promise<void>((resolve) => {
         handleSpeakAi(
           aiTalks[0],
           () => {
-            setAssistantMessage(displayText);
+            captionPairPromise.then((pair) => {
+              setAssistantCaption(pair.captionMain, pair.captionSub);
+            });
           },
           () => {
-            const displayResponse = stripAsteriskActions(cleanedResponse);
+            const displayResponse = stripAsteriskActions(spokenResponse);
             setChatLog([
               ...messageLog,
               { role: "assistant", content: displayResponse },
@@ -578,7 +644,7 @@ function Home() {
         );
       });
     },
-    [buildPrompt, chatLog, handleSpeakAi, aiConfig, koeiroParam, twitchConfig]
+    [buildPrompt, chatLog, handleSpeakAi, aiConfig, koeiroParam, twitchConfig, translateToEnglish, setAssistantCaption]
   );
 
   // ── Aika collab: Miko as a guest on Aika's stream ─────────────────────────
@@ -944,10 +1010,16 @@ function Home() {
       notifyActivity();
       setChatProcessing(true);
       const display = stripAsteriskActions(text);
+      // Foreign-language override text: English caption on top, original below.
+      const overridePair = resolveCaptionPair(display, translateToEnglish);
       await new Promise<void>((resolve) => {
         handleSpeakAi(
           talks[0],
-          () => setAssistantMessage(display),
+          () => {
+            overridePair.then((pair) =>
+              setAssistantCaption(pair.captionMain, pair.captionSub)
+            );
+          },
           () => {
             setChatLog((prev) => [...prev, { role: "assistant", content: display }]);
             setChatProcessing(false);
@@ -956,7 +1028,7 @@ function Home() {
         );
       });
     },
-    [koeiroParam, handleSpeakAi, notifyActivity]
+    [koeiroParam, handleSpeakAi, notifyActivity, translateToEnglish, setAssistantCaption]
   );
 
   // Send to the AI; with a username it goes through the Twitch queue (shows in the chat overlay).
@@ -1547,6 +1619,7 @@ function Home() {
         ttsConfig={ttsConfig}
         koeiroParam={koeiroParam}
         assistantMessage={assistantMessage}
+        assistantSecondaryMessage={assistantSecondary}
         twitchConfig={twitchConfig}
         twitchConnected={twitchConnected}
         respondingTo={activeTwitchMessage?.username ?? null}
