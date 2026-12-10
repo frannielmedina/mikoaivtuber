@@ -16,6 +16,10 @@ type Props = {
   // Twitch isn't connected (or the message didn't come from chat) and the
   // "RESPONDING TO …" header is simply omitted.
   respondingTo?: string | null;
+  // Bilingual captions: when Miko speaks a non-English language, `message` is
+  // the ENGLISH translation (main line) and this is the text she is actually
+  // speaking, shown smaller underneath. Empty/undefined = nothing underneath.
+  secondaryMessage?: string;
 };
 
 type Phase = "visible" | "fading" | "hidden";
@@ -48,6 +52,7 @@ export const AssistantText = ({
   message,
   captionStyle = DEFAULT_CAPTION_STYLE,
   respondingTo = null,
+  secondaryMessage = "",
 }: Props) => {
   // The (cleaned) message currently on screen
   const [shownText, setShownText] = useState("");
@@ -56,6 +61,9 @@ export const AssistantText = ({
   // starts, because the Twitch queue clears the active user as soon as the
   // TTS finishes while the caption is still lingering.
   const [speaker, setSpeaker] = useState<string | null>(null);
+  // Snapshot of the spoken-language line for the on-screen message (same
+  // reason as `speaker`: the prop may change while this caption still lingers).
+  const [secondary, setSecondary] = useState("");
 
   // Pagination (2 lines per page)
   const [pages, setPages] = useState<string[][]>([]);
@@ -90,6 +98,7 @@ export const AssistantText = ({
   const hideNow = () => {
     activeMsgRef.current = "";
     setShownText("");
+    setSecondary("");
     setPages([]);
     setPhaseSync("hidden");
   };
@@ -260,6 +269,7 @@ export const AssistantText = ({
     }
 
     setSpeaker(respondingTo ?? null);
+    setSecondary(clean(secondaryMessage));
     showMessage(cleanMsg);
     return clearAllTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -385,6 +395,27 @@ export const AssistantText = ({
               </span>
             ))}
           </p>
+
+          {/* Bilingual: the language she is actually speaking, smaller, below.
+              Only rendered when she speaks a non-English language. */}
+          {secondary && (
+            <p
+              style={{
+                ...textStyle,
+                fontSize: `${Math.max(12, Math.round(captionStyle.fontSize * 0.62))}px`,
+                lineHeight: 1.3,
+                fontWeight: captionStyle.bold ? 700 : 400,
+                opacity: leaving ? 0.55 : 0.88,
+                margin: "8px 0 0",
+                paddingTop: 6,
+                borderTop: "1px solid rgba(255,255,255,0.35)",
+                WebkitTextStroke: undefined,
+                wordBreak: "break-word",
+              }}
+            >
+              {secondary}
+            </p>
+          )}
         </div>
       </div>
     </div>

@@ -38,6 +38,8 @@ type Props = {
   ttsConfig: TTSConfig;
   koeiroParam: KoeiroParam;
   assistantMessage: string;
+  /** Spoken-language line shown under the English caption (bilingual captions). */
+  assistantSecondaryMessage?: string;
   twitchConfig: TwitchConfig;
   twitchConnected: boolean;
   respondingTo?: string | null;
@@ -121,6 +123,7 @@ export const Menu = ({
   ttsConfig,
   koeiroParam,
   assistantMessage,
+  assistantSecondaryMessage = "",
   twitchConfig,
   twitchConnected,
   respondingTo,
@@ -444,6 +447,7 @@ export const Menu = ({
       {!showChatLog && assistantMessage && (
         <AssistantText
           message={assistantMessage}
+          secondaryMessage={assistantSecondaryMessage}
           captionStyle={captionStyle}
           respondingTo={twitchConnected ? respondingTo : null}
         />
