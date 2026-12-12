@@ -9,7 +9,7 @@ import { AutoLookAt } from "./autoLookAt";
 import { AutoBlink } from "./autoBlink";
 import {
   EMOTION_BLEND_PER_SEC,
-  WINK_DURATION_SEC,
+  WINK_MIN_SEC,
   WINK_EYE,
   WINK_SMILE_PRESET,
   WINK_SMILE_WEIGHT,
@@ -43,6 +43,7 @@ export class ExpressionController {
   private _currentLipSync: { preset: VRMExpressionPresetName; value: number } | null;
   private _emotionWeights = new Map<string, number>();
   private _wink: WinkState | null = null;
+  private _face: string | null = null;
 
   constructor(vrm: VRM, camera: THREE.Object3D) {
     this._autoLookAt = new AutoLookAt(vrm, camera);
@@ -51,6 +52,10 @@ export class ExpressionController {
     if (vrm.expressionManager) {
       this._expressionManager = vrm.expressionManager;
       this._autoBlink = new AutoBlink(vrm.expressionManager);
+      // Some models make emotions block/dampen mouth shapes, which breaks lip sync
+      vrm.expressionManager.expressions.forEach((expr) => {
+        expr.overrideMouth = "none";
+      });
     }
   }
 
@@ -67,7 +72,26 @@ export class ExpressionController {
   }
 
   // ── Wink ([wink] tag) ──────────────────────────────────────────────────────
-  public wink(durationSec: number = WINK_DURATION_SEC) {
+  public findExpression(pattern: RegExp): string | undefined {
+    return this._expressionManager?.expressions.find((x) => pattern.test(x.expressionName))
+      ?.expressionName;
+  }
+
+  /** Temporary face that replaces the emotion (null = back to the emotion). */
+  public setFace(name: string | null) {
+    this._face = name;
+    if (!this._wink) this._autoBlink?.setEnable(name === null);
+  }
+
+  /** Let a held wink fade out (called when the TTS ends). */
+  public releaseWink() {
+    const w = this._wink;
+    if (w && w.duration === Infinity) {
+      w.duration = Math.max(w.elapsed, WINK_MIN_SEC) + WINK_FADE_OUT_SEC;
+    }
+  }
+
+  public wink(durationSec: number = Infinity) {
     if (!this._expressionManager) return;
     if (this._wink) this.endWink(); // restart cleanly if already winking
     this._wink = { elapsed: 0, duration: durationSec, savedOverrides: new Map() };
@@ -124,10 +148,10 @@ export class ExpressionController {
     const em = this._expressionManager;
     if (!em) return;
 
-    const targets = EMOTION_TARGETS[this._currentEmotion] ?? {
-      [this._currentEmotion]: 1,
-    };
-    const names = new Set<string>([...EMOTION_PRESETS, ...Object.keys(targets)]);
+    const targets: Record<string, number> = this._face
+      ? this._face === "neutral" ? {} : { [this._face]: 1 }
+      : EMOTION_TARGETS[this._currentEmotion] ?? { [this._currentEmotion]: 1 };
+    const names = new Set<string>([...EMOTION_PRESETS, ...Object.keys(targets), ...Array.from(this._emotionWeights.keys())]);
     const step = delta * EMOTION_BLEND_PER_SEC;
 
     names.forEach((name) => {
@@ -162,10 +186,9 @@ export class ExpressionController {
     const winkEnv = this.updateWink(delta);
     this.updateEmotions(delta, winkEnv);
     if (this._currentLipSync) {
+      // Slightly smaller mouth on emotional faces, which already shape the mouth
       const weight =
-        this._currentEmotion === "neutral"
-          ? this._currentLipSync.value * 0.5
-          : this._currentLipSync.value * 0.25;
+        this._currentLipSync.value * (this._currentEmotion === "neutral" ? 0.8 : 0.6);
       this._expressionManager?.setValue(this._currentLipSync.preset, weight);
     }
   }
