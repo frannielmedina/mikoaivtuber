@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeBufferGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
 import {
   at,
   blobShadow,
@@ -252,7 +252,7 @@ export class CafeScene {
 
     merged.forEach((m) => m.parent?.remove(m));
     buckets.forEach((geos, mat) => {
-      const geo = mergeBufferGeometries(geos, false);
+      const geo = mergeGeometries(geos, false);
       if (!geo) return;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = "cafe-static";
@@ -282,7 +282,7 @@ export class CafeScene {
       m.opacity = t.shaft;
     });
     this._glows.forEach((g) => ((g.material as THREE.SpriteMaterial).opacity = 0.08 + t.lamp * 0.5));
-    this._lights.forEach((l) => (l.intensity = t.lamp * 0.9));
+    this._lights.forEach((l) => (l.intensity = t.lamp * 0.9 * Math.PI));
     this._neon.color.set(tod === "day" ? 0xffb3c6 : 0xff6f9c);
     this._grade.visible = t.grade !== null;
     if (t.grade !== null) (this._grade.material as THREE.MeshBasicMaterial).color.setHex(t.grade);

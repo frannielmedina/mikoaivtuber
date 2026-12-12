@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeBufferGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
 import { at, box, canvasTexture, cyl, glowSprite, inkMaterial, radialTexture, toon } from "./toon";
 import type { Connect4Session } from "../games/gameManager";
 import { COLS, ROWS } from "../games/connect4";
@@ -29,7 +29,7 @@ export function bakeGroup(group: THREE.Group) {
   });
   done.forEach((m) => m.parent?.remove(m));
   buckets.forEach((geos, mat) => {
-    const geo = mergeBufferGeometries(geos, false);
+    const geo = mergeGeometries(geos, false);
     if (geo) group.add(new THREE.Mesh(geo, mat));
     geos.forEach((g) => g.dispose());
   });

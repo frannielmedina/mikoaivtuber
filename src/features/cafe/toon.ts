@@ -100,7 +100,7 @@ export function canvasTexture(
   c.height = h;
   draw(c.getContext("2d")!, w, h);
   const t = new THREE.CanvasTexture(c);
-  t.encoding = THREE.sRGBEncoding;
+  t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }
