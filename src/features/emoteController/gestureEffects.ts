@@ -4,6 +4,7 @@ import { ExpressionController } from "./expressionController";
 import * as C from "./emoteConstants";
 
 type EyeShape = "heart" | "star";
+type EyeSpot = { pos: THREE.Vector3; size: number }; // pos is local to the raw head bone
 type Particle = { sprite: THREE.Sprite; vel: THREE.Vector3; age: number; life: number; size: number };
 
 const textures = new Map<string, THREE.CanvasTexture>();
@@ -49,12 +50,16 @@ function makeSprite(shape: EyeShape | "bang", overlay = false): THREE.Sprite {
   return sprite;
 }
 
+// Only used if the model has no "iris" material. Higher = eyes further apart.
+const FALLBACK_EYE_SPREAD = 2.8;
+
 /** Facial/body gestures: wink, closeup, surprised, heart eyes, star eyes. */
 export class GestureEffects {
   private group = new THREE.Group();
   private particles: Particle[] = [];
   private eyes: THREE.Sprite[] = [];
   private eyeShape?: EyeShape;
+  private eyeSpots?: EyeSpot[];
   private closeT = -1;
   private surpriseT = -1;
   private faceT = 0;
@@ -183,6 +188,51 @@ export class GestureEffects {
     this.updateParticles(delta);
   }
 
+  /** Where the irises really are, measured from the iris mesh (eye bones sit too close to the nose). */
+  private findEyeSpots(head: THREE.Object3D): EyeSpot[] {
+    const boxes = [new THREE.Box3(), new THREE.Box3()];
+    const v = new THREE.Vector3();
+    this.vrm.scene.traverse((obj) => {
+      const mesh = obj as THREE.SkinnedMesh;
+      if (!mesh.isMesh) return;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const { index, groups, attributes } = mesh.geometry;
+      const count = index ? index.count : attributes.position.count;
+      const parts = Array.isArray(mesh.material) ? groups : [{ start: 0, count, materialIndex: 0 }];
+      parts.forEach((part) => {
+        if (!/iris/i.test(materials[part.materialIndex ?? 0]?.name ?? "")) return;
+        const end = Math.min(part.start + part.count, count);
+        for (let i = part.start; i < end; i++) {
+          mesh.getVertexPosition(index ? index.getX(i) : i, v);
+          head.worldToLocal(mesh.localToWorld(v));
+          boxes[v.x > 0 ? 0 : 1].expandByPoint(v);
+        }
+      });
+    });
+
+    if (boxes.every((b) => !b.isEmpty())) {
+      return boxes.map((b) => {
+        const size = b.getSize(new THREE.Vector3());
+        return { pos: b.getCenter(new THREE.Vector3()), size: Math.max(size.x, size.y) * 1.15 };
+      });
+    }
+
+    // No material named "iris": widen the eye bone positions instead
+    const eyes = (["leftEye", "rightEye"] as const).map((name) => this.vrm.humanoid.getRawBoneNode(name));
+    const local = eyes.map((eye, i) =>
+      eye
+        ? head.worldToLocal(eye.getWorldPosition(new THREE.Vector3()))
+        : new THREE.Vector3(i ? -0.013 : 0.013, 0.06, 0)
+    );
+    const middle = (local[0].x + local[1].x) / 2;
+    return local.map((pos) => {
+      pos.x = middle + (pos.x - middle) * FALLBACK_EYE_SPREAD;
+      pos.y -= 0.005;
+      pos.z += 0.02 * this.sign;
+      return { pos, size: C.EYE_SIZE };
+    });
+  }
+
   private updateEyes(delta: number) {
     const head = this.vrm.humanoid.getNormalizedBoneNode("head");
     if (!head) return;
@@ -190,16 +240,17 @@ export class GestureEffects {
     const forward = new THREE.Vector3(0, 0, this.sign).applyQuaternion(q);
     const facing = forward.dot(this.camera.getWorldPosition(new THREE.Vector3()).sub(this.headPosition()).normalize()) > 0.3;
     const pulse = 1 + 0.12 * Math.sin(this.faceT * 9);
-    this.eyes.forEach((sprite, i) => {
-      const side = i === 0 ? "leftEye" : "rightEye";
-      const eye = this.vrm.humanoid.getNormalizedBoneNode(side);
-      const pos = eye
-        ? eye.getWorldPosition(new THREE.Vector3())
-        : new THREE.Vector3((i === 0 ? 0.032 : -0.032) * this.sign, 0.06, 0).applyQuaternion(q).add(this.headPosition());
-      sprite.position.copy(pos).addScaledVector(forward, C.EYE_FORWARD);
-      sprite.scale.setScalar(C.EYE_SIZE * pulse);
-      sprite.visible = facing;
-    });
+    const rawHead = this.vrm.humanoid.getRawBoneNode("head");
+    if (rawHead && this.eyes.length) {
+      const spots = (this.eyeSpots ??= this.findEyeSpots(rawHead));
+      this.eyes.forEach((sprite, i) => {
+        sprite.position
+          .copy(rawHead.localToWorld(spots[i].pos.clone()))
+          .addScaledVector(forward, C.EYE_FORWARD * 0.3);
+        sprite.scale.setScalar(spots[i].size * pulse);
+        sprite.visible = facing;
+      });
+    }
 
     this.spawnIn -= delta;
     if (this.spawnIn <= 0) {
