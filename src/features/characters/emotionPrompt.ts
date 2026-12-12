@@ -3,6 +3,10 @@ import { ALL_POSE_TAGS } from "../emoteController/poseController";
 const EMOTIONS = ["neutral", "happy", "angry", "sad", "relaxed"] as const;
 export type EmotionName = (typeof EMOTIONS)[number];
 
+const GESTURE_HELP = `Special gestures (use as your pose tag, only when the moment calls for it):
+[wink] playful or teasing, [closeup] lean your face close to the camera, [surprised] shocked,
+[heart_eyes] love or adoration, [star_eyes] amazed or excited.`;
+
 /**
  * Appended to the character's system prompt on every request, so emotion and
  * pose tags work without the user writing them into the prompt (same idea as
@@ -16,6 +20,8 @@ At the very start of EVERY response, place exactly ONE emotion tag that matches 
 You may also add ONE pose tag right after it when it fits naturally:
 ${ALL_POSE_TAGS.map((t) => `[${t}]`).join(" ")}
 
+${GESTURE_HELP}
+
 Rules:
 - Tags go ONCE at the very beginning of the response — never in the middle of sentences.
 - After the opening tag(s), write normally with no other square-bracket tags.
@@ -23,7 +29,7 @@ Rules:
 
 /** Prompts written for the old version already contain the tags — don't duplicate. */
 export function withEmotionInstructions(prompt: string): string {
-  if (/\[(happy|sad|angry|relaxed)\]/i.test(prompt)) return prompt;
+  if (/\[(happy|sad|angry|relaxed)\]/i.test(prompt)) return `${prompt}\n\n${GESTURE_HELP}\nPut the tag at the start of your response.`;
   return prompt + EMOTION_INSTRUCTIONS;
 }
 
