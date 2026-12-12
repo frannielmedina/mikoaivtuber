@@ -14,6 +14,9 @@ import {
   readStoredGraphicsConfig,
 } from "@/features/graphics/graphicsConfig";
 
+// Converts the old (pre-r155 "legacy lights") intensity values to the physically-based scale.
+const LIGHT_SCALE = Math.PI;
+
 export class Viewer {
   public isReady: boolean;
   public model?: Model;
@@ -178,7 +181,11 @@ export class Viewer {
       // Needed so the canvas can be captured reliably for streaming.
       preserveDrawingBuffer: false,
     });
-    this._renderer.outputEncoding = THREE.sRGBEncoding;
+    // Explicit, browser-independent colour pipeline: hex colours / sRGB textures are linearised
+    // on input (ColorManagement), lit in linear space, and encoded to sRGB on output.
+    THREE.ColorManagement.enabled = true;
+    this._renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this._renderer.toneMapping = THREE.NoToneMapping;
     this._renderer.setSize(width, height);
     this.applyGraphics(stored);
 
@@ -246,8 +253,10 @@ export class Viewer {
     this._frameInterval = target > 0 ? 1 / target : 0;
 
     // Lights
-    this._dirLight.intensity = this._gfx.lightIntensity;
-    this._ambLight.intensity = this._gfx.ambientIntensity;
+    // three r155+ removed the "legacy" light scaling, so intensities are ×π to keep the
+    // same look the slider values (0.6 / 0.4) had on the old three r149.
+    this._dirLight.intensity = this._gfx.lightIntensity * LIGHT_SCALE;
+    this._ambLight.intensity = this._gfx.ambientIntensity * LIGHT_SCALE;
     const az = THREE.MathUtils.degToRad(this._gfx.lightAzimuth);
     const el = THREE.MathUtils.degToRad(this._gfx.lightElevation);
     this._dirLight.position
