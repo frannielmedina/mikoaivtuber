@@ -13,6 +13,7 @@ import {
   registerPoseMixerCallbacks,
 } from "../emoteController/poseController";
 import { isVrmaTag, loadVrmaForTag } from "../emoteController/vrmaController";
+import { GestureEffects } from "../emoteController/gestureEffects";
 import { isExpressionGestureTag } from "../emoteController/emoteConstants";
 import { IdleController } from "../emoteController/idleController";
 import { WalkController } from "../cafe/walkController";
@@ -37,6 +38,7 @@ export class Model {
   /** vrm.scene.rotation.y right after loading (π for VRM 0.x models). */
   public baseYaw = 0;
   private _speaking = false;
+  private _gestures?: GestureEffects;
   private _volume = 0;
 
   private _lookAtTargetParent: THREE.Object3D;
@@ -83,6 +85,7 @@ export class Model {
       }
     }
     this.emoteController = new EmoteController(vrm, this._lookAtTargetParent);
+    this._gestures = new GestureEffects(vrm, this._lookAtTargetParent, this.emoteController);
 
     // No-op — pose system no longer pauses the mixer
     registerPoseMixerCallbacks(() => {}, () => {});
@@ -90,6 +93,8 @@ export class Model {
 
   public unLoadVrm() {
     if (this.vrm) {
+      this._gestures?.dispose();
+      this._gestures = undefined;
       cancelPose(this.vrm);
       this.mixer?.stopAllAction();
       this._idle = undefined;
@@ -207,9 +212,9 @@ export class Model {
 
     if (screenplay.pose && this.vrm) {
       if (isExpressionGestureTag(screenplay.pose)) {
-        // Facial gesture ([wink]) — layered on the face, body keeps doing
+        // Facial gesture ([wink], [closeup]...) — layered on the face, body keeps doing
         // whatever it's doing (idle / VRMA / pose).
-        if (screenplay.pose === "wink") this.emoteController?.wink();
+        this._gestures?.play(screenplay.pose);
       } else if (isVrmaTag(screenplay.pose)) {
         // Full-body .vrma animation (runs through the mixer).
         // Not awaited so speech never waits for the file to load.
@@ -228,6 +233,7 @@ export class Model {
       this._speaking = true;
       this._lipSync?.playFromArrayBuffer(buffer, () => {
         this._speaking = false;
+        this._gestures?.release();
         this.emoteController?.playEmotion("neutral");
         resolve(true);
       });
@@ -235,9 +241,11 @@ export class Model {
   }
 
   public update(delta: number): void {
+    this._gestures?.beforeUpdate();
+
     // 1. Lip sync volume sampling
     if (this._lipSync) {
-      const { volume } = this._lipSync.update();
+      const { volume } = this._lipSync.update(delta);
       this._volume = volume;
       this.emoteController?.lipSync("aa", volume);
     }
@@ -292,6 +300,8 @@ export class Model {
       }
       this.actions?.applySkirtRoots();
     }
+
+    this._gestures?.afterUpdate(delta);
 
     // 5. VRM final update: spring bones, look-at applier, etc.
     this.vrm?.update(delta);
