@@ -70,7 +70,7 @@ export async function startScreenShare(
   devices: MediaDevices = navigator.mediaDevices
 ): Promise<MediaStream> {
   const stream = await (devices as any).getDisplayMedia({
-    video: { frameRate: 30 },
+    video: true, // no forced frame rate or resolution
     audio: shareAudio,
   });
   _screenStream = stream;
