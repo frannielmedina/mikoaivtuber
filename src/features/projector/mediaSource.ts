@@ -16,7 +16,7 @@ export function resolveMedia(raw: string, audio: boolean): MediaSrc | null {
     return null;
   }
   const parent = typeof window !== "undefined" ? window.location.hostname : "localhost";
-  const host = u.hostname.replace(/^www\./, "").replace(/^m\./, "");
+  const host = u.hostname.replace(/^www\./, "").replace(/^(m|music)\./, "");
   const pathq = u.pathname + u.search;
   const muted = audio ? "false" : "true";
 
