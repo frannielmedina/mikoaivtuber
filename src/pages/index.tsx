@@ -35,6 +35,7 @@ import {
   DEFAULT_SCREEN_SHARE_CONFIG,
   startScreenShare,
   stopScreenShare,
+  restoreScreenShareConfig,
 } from "@/features/screenShare/screenShare";
 import {
   AIProviderConfig,
@@ -117,6 +118,11 @@ import { GamesConfig, DEFAULT_GAMES_CONFIG, sanitizeGamesConfig, GameCorner } fr
 import { gameManager } from "@/features/games/gameManager";
 import { GamesOverlay } from "@/components/gamesOverlay";
 import { ProjectorOverlay } from "@/components/projectorOverlay";
+import { parseStreamCommand } from "@/features/streamCommands/streamCommands";
+import { StreamClock } from "@/components/streamClock";
+import { ClipDialogOverlay } from "@/components/clipDialogOverlay";
+import { clipDialogStore } from "@/features/projector/clipDialogStore";
+import { timeOfDayAt } from "@/features/clock/clock";
 import { ProjectorConfig, DEFAULT_PROJECTOR_CONFIG, sanitizeProjectorConfig } from "@/features/projector/projectorConfig";
 import { Clip, projectorStore } from "@/features/projector/projectorStore";
 import { resolveMedia } from "@/features/projector/mediaSource";
@@ -273,7 +279,7 @@ function Home() {
         if (params.projectorConfig) setProjectorConfig(sanitizeProjectorConfig(params.projectorConfig));
         if (params.screenShareConfig)
           // never auto-resume a share: the browser's picker has to be used again
-          setScreenShareConfig({ ...DEFAULT_SCREEN_SHARE_CONFIG, ...params.screenShareConfig, active: false });
+          setScreenShareConfig(restoreScreenShareConfig(params.screenShareConfig));
         if (params.graphicsConfig)
           setGraphicsConfig({ ...DEFAULT_GRAPHICS_CONFIG, ...params.graphicsConfig });
         if (params.streamerConfig)
@@ -400,8 +406,19 @@ function Home() {
 
   // ── Anime cafe ─────────────────────────────────────────────────────────────
   useEffect(() => {
-    viewer.cafe.setConfig(cafeConfig);
+    const apply = () =>
+      viewer.cafe.setConfig(
+        cafeConfig.autoTime ? { ...cafeConfig, timeOfDay: timeOfDayAt(new Date(), cafeConfig.timeZone) } : cafeConfig
+      );
+    apply();
+    const id = setInterval(apply, 10000); // no-op until the time of day changes
+    return () => clearInterval(id);
   }, [cafeConfig, viewer]);
+
+  // Out of the cafe the projector is out of sight: hold its video (and its sound).
+  useEffect(() => {
+    projectorStore.setPaused(screenShareConfig.active);
+  }, [screenShareConfig.active]);
 
   // Cafe is the background → the 3D scene is shown (and hidden again for screen share / gaming).
   useEffect(() => {
@@ -756,22 +773,43 @@ function Home() {
     projectorStore.setClipAvailability(manualClips.length + channelClips.length > 0, twitchConnected);
   }, [manualClips.length, channelClips.length, twitchConnected]);
 
-  // Picks a clip and asks the projector to play it (Miko walks to the screen, the screen rolls down,
-  // the clip autoplays, the screen rolls back up when it ends). Resolves true if a clip was queued.
+  // Plays a random clip with a "CHECK OUT NAME" title. In the cafe it goes on the projector (Miko
+  // walks over, the screen rolls down, a running video fades out and comes back afterwards);
+  // while screen sharing, or with another background, it opens in a pop-up window.
   // Kept in a ref so the Twitch handlers (created once per connection) always see the latest settings.
-  const playShoutoutClipRef = useRef<(login?: string) => Promise<boolean>>(async () => false);
-  playShoutoutClipRef.current = async (login) => {
+  const playShoutoutClipRef = useRef<(login?: string, displayName?: string) => Promise<boolean>>(async () => false);
+  playShoutoutClipRef.current = async (login, displayName) => {
     let pool: Clip[] = [];
     if (login && twitchConfig.oauthToken) {
       pool = await fetchClipsForLogin(twitchConfig.clientId ?? "", twitchConfig.oauthToken, login);
     }
     if (!pool.length) pool = login ? manualClips : [...channelClips, ...manualClips];
     const clip = pickRandom(pool);
+    const name = displayName || login || clip?.by || twitchConfig.channel;
+    const label = name ? `CHECK OUT ${name.toUpperCase()}` : "CHECK OUT THIS CLIP";
+    const id = "shoutout";
     if (!clip) {
       console.warn("[Projector] !so: no clips found (check the OAuth token, or that the channel has clips)");
+      topCaptionStore.show(id, label, 15000);
       return false;
     }
-    return projectorStore.requestClip(clip);
+    if (!viewer.cafe.active) {
+      topCaptionStore.hide(id); // the title is on the window itself
+      return clipDialogStore.open(clip, label);
+    }
+    // subscribe first: the clip can be dropped straight away
+    let unsub = () => {};
+    const done = () => {
+      unsub();
+      topCaptionStore.hide(id);
+    };
+    topCaptionStore.show(id, label, (projectorStore.state.maxClipSeconds + 60) * 1000);
+    unsub = projectorStore.subscribe(() => {
+      if (projectorStore.state.phase === "idle") done();
+    });
+    const queued = projectorStore.requestClip(clip);
+    if (!queued) done();
+    return queued;
   };
 
   // `!so` / `!so <channel>`
@@ -781,7 +819,7 @@ function Home() {
     const m = text.trim().match(/^!so(?:\s+@?([A-Za-z0-9_]{2,25}))?\s*$/i);
     if (!m) return false;
     if (!mod && !projectorConfig.everyoneCanShoutout) return true;
-    if (Date.now() - soCooldownRef.current < 15000 || projectorStore.state.phase !== "idle") return true;
+    if (Date.now() - soCooldownRef.current < 15000 || projectorStore.state.phase !== "idle" || clipDialogStore.state) return true;
     soCooldownRef.current = Date.now();
     const login = m[1];
     (async () => {
@@ -798,8 +836,7 @@ function Home() {
   // ── Raid: welcome → presentation → automatic shoutout ──────────────────────
   //  1. alert + "WELCOME RAIDERS~!" caption at the top (gone after 30 s), Miko waves
   //  2. Miko thanks the raiders and presents the raiding streamer
-  //  3. she walks to the projector for a shoutout clip of their channel; the caption
-  //     "CHECK OUT <NAME>~!" stays until that clip has finished
+  //  3. a shoutout clip of their channel plays with "CHECK OUT <NAME>"
   const raidSequenceRef = useRef<(name: string, login: string, viewers: number) => void>(() => {});
   raidSequenceRef.current = (name, login, viewers) => {
     (async () => {
@@ -811,36 +848,73 @@ function Home() {
         `[Twitch Raid] ${name} just raided the channel with ${viewers} ${viewers === 1 ? "viewer" : "viewers"}! Welcome the raiders warmly and thank ${name} by name, then give a short, excited introduction of ${name} as if you were presenting them to chat (only mention things you actually know; do not invent facts about them). A few sentences at most.`
       );
 
-      // wait for any other clip that is on the projector right now
-      for (let i = 0; i < 60 && projectorStore.state.phase !== "idle"; i++) {
+      // wait for any other clip that is playing right now
+      for (let i = 0; i < 60 && (projectorStore.state.phase !== "idle" || clipDialogStore.state); i++) {
         await new Promise((r) => setTimeout(r, 1000));
       }
 
-      const id = "raid-shoutout";
-      const label = `CHECK OUT ${name.toUpperCase()}~!`;
       soCooldownRef.current = Date.now();
-      const queued = await playShoutoutClipRef.current(login);
-      if (queued) {
-        topCaptionStore.show(id, label); // stays until the clip is over
-        let started = false;
-        const done = () => {
-          clearTimeout(safety);
-          unsub();
-          topCaptionStore.hide(id);
-        };
-        const unsub = projectorStore.subscribe(() => {
-          const phase = projectorStore.state.phase;
-          if (phase === "playing") started = true;
-          if (started && phase === "idle") done();
-        });
-        const safety = setTimeout(done, (projectorStore.state.maxClipSeconds + 60) * 1000);
-      } else {
-        topCaptionStore.show(id, label, 15000); // no clip to show: keep it up briefly
-      }
+      await playShoutoutClipRef.current(login, name);
       sendChatRef.current(
         `[Shoutout] Give a short, cheerful shoutout to the Twitch streamer ${name} who just raided: say that you follow them and invite chat to follow too at twitch.tv/${login}.`
       ).catch(() => {});
     })().catch((e) => console.error("[Raid] sequence failed", e));
+  };
+
+  // ── Stream commands (!screenshare / !video) ────────────────────────────────
+  // Kept in a ref so the Twitch listener (registered once) always sees fresh state.
+  // Mods + channel owner only, unless the page is opened with ?cmds=everyone.
+  const streamCommandAtRef = useRef(0);
+  // Runs a cafe <-> gaming switch (a single place to add a transition).
+  const switchSceneRef = useRef((apply: () => void) => apply());
+  const streamCommandRef = useRef<(text: string, privileged: boolean) => boolean>(() => false);
+  streamCommandRef.current = (text, privileged) => {
+    const command = parseStreamCommand(text);
+    if (!command) return false;
+    if (!privileged) {
+      // swallow it either way, so it is never sent to the AI
+      if (new URLSearchParams(window.location.search).get("cmds") !== "everyone") return true;
+      if (Date.now() - streamCommandAtRef.current < 2000) return true;
+      streamCommandAtRef.current = Date.now();
+    }
+
+    const stopSharing = () => {
+      if (screenShareConfig.active) switchSceneRef.current(handleScreenShareStop);
+    };
+
+    switch (command.type) {
+      case "screenshare": {
+        const apply = () => {
+          stopScreenShare(); // drop a browser capture if one is running
+          setScreenStream(null);
+          setVdoninjaUrl(command.url);
+          setScreenShareConfig((prev) => ({
+            ...prev,
+            mode: "vdoninja",
+            vdoninjaRoomId: command.url,
+            shareAudio: command.audio,
+            active: true,
+          }));
+        };
+        if (screenShareConfig.active) apply(); // already sharing: just swap the source
+        else switchSceneRef.current(apply);
+        break;
+      }
+      case "screenshareStop":
+        stopSharing();
+        break;
+      case "video":
+        // the projector only exists in the cafe
+        stopSharing();
+        setBackgroundConfig((prev) => (prev.type === "cafe" ? prev : { ...prev, type: "cafe" }));
+        setProjectorConfig((prev) => ({ ...prev, source: command.url, sourceAudio: command.audio }));
+        break;
+      case "videoStop":
+        projectorStore.finishClip();
+        setProjectorConfig((prev) => ({ ...prev, source: "" }));
+        break;
+    }
+    return true;
   };
 
   // ── Chat games (Connect 4) ────────────────────────────────────────────────
@@ -891,6 +965,7 @@ function Home() {
       // "!c4 3" typed in the text box plays the game instead of going to the AI.
       if (gameManager.handleLocalText(text)) return;
       if (shoutoutRef.current(text, true)) return;
+      if (streamCommandRef.current(text, true)) return;
       notifyActivity();
       viewer.cafe.notifyConversation();
 
@@ -1096,6 +1171,7 @@ function Home() {
       ]);
 
       // Game commands (!c4 …) work for everyone in chat, independent of "respond to chat".
+      if (streamCommandRef.current(msg.message, !!(msg.isMod || msg.isBroadcaster))) return;
       if (gameManager.handleChat(msg)) return;
       if (shoutoutRef.current(msg.message, !!(msg.isMod || msg.isBroadcaster))) return;
 
@@ -1710,12 +1786,17 @@ function Home() {
 
       {/* Top banner captions: "WELCOME RAIDERS~!" / "CHECK OUT <NAME>~!" */}
       <TopCaptionOverlay captionStyle={captionStyle} />
+      <ClipDialogOverlay characterSide={screenShareConfig.active ? screenShareConfig.cornerPosition : "center"} />
+      {cafeConfig.showClock && <StreamClock timeZone={cafeConfig.timeZone} />}
 
       {/* Falling emotes/emojis — chat emoji, bits, and alert emote walls. */}
       <EmoteWallOverlay />
 
       {/* Connect 4 board + the "!c4" command hint (shown while Twitch is connected). */}
-      <GamesOverlay config={gamesConfig} twitchConnected={twitchConnected} corner={gamesCorner} cafe3D={backgroundConfig.type === "cafe" && !screenShareConfig.active} />
+      {/* hidden in gaming mode so the Connect 4 card never covers the shared screen */}
+      {!screenShareConfig.active && (
+        <GamesOverlay config={gamesConfig} twitchConnected={twitchConnected} corner={gamesCorner} cafe3D={backgroundConfig.type === "cafe" && !screenShareConfig.active} />
+      )}
       <ProjectorOverlay sourceAudio={projectorConfig.sourceAudio} />
       </Stage>
 
