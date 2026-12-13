@@ -524,14 +524,14 @@ export class Viewer {
         Viewer.fitDistance(b.width * this.FULL_BODY_MARGIN, hFovDeg)
       );
     } else {
-      // Close-up: waist up. Measured from the model (hips bone → top of head/ears), so it
+      // Close-up: from just above the waist up. Measured from the model (hips bone → top of head/ears), so it
       // works for any avatar proportions and keeps working when the box is resized.
       const hips = this.model?.vrm?.humanoid.getNormalizedBoneNode("hips");
       const hipsY = hips
         ? hips.getWorldPosition(new THREE.Vector3()).y
         : bottom + b.height * 0.5;
-      const regionBottom = hipsY + (top - hipsY) * 0.12;
-      const regionHeight = (top - regionBottom) * 1.12;
+      const regionBottom = hipsY + (top - hipsY) * 0.25;
+      const regionHeight = (top - regionBottom) * 1.08;
       centerY = (top + regionBottom) / 2;
       // Fit head-and-shoulders width (~1/5 of body height), not the arms: in a narrow, tall
       // box, fitting the full shoulder span would back the camera out until it's a full-body
