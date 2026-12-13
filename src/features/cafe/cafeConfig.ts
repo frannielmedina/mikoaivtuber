@@ -1,3 +1,5 @@
+import { DEFAULT_TIME_ZONE, TIME_ZONES } from "@/features/clock/clock";
+
 // Settings for the 3D anime cafe: the walkable scene that replaces the old
 // flat jpg/png background (Settings → Background → "Anime Cafe").
 
@@ -5,6 +7,11 @@ export type TimeOfDay = "day" | "sunset" | "night";
 
 export type CafeConfig = {
   timeOfDay: TimeOfDay;
+  /** Follow the clock instead of timeOfDay. */
+  autoTime: boolean;
+  /** Time zone for the clock and the automatic time of day. */
+  timeZone: string;
+  showClock: boolean;
   /** Miko strolls around the cafe while nobody is talking to her. */
   wander: boolean;
   /** Walking speed in metres per second. */
@@ -29,6 +36,9 @@ export type ActivityName = "sit" | "cat" | "coffee";
 
 export const DEFAULT_CAFE_CONFIG: CafeConfig = {
   timeOfDay: "day",
+  autoTime: true,
+  timeZone: DEFAULT_TIME_ZONE,
+  showClock: true,
   wander: true,
   walkSpeed: 0.8,
   closeupHoldSeconds: 10,
@@ -48,6 +58,9 @@ export function sanitizeCafeConfig(c: Partial<CafeConfig> | undefined): CafeConf
   const m = { ...DEFAULT_CAFE_CONFIG, ...(c ?? {}) };
   return {
     timeOfDay: (["day", "sunset", "night"] as const).includes(m.timeOfDay) ? m.timeOfDay : "day",
+    autoTime: m.autoTime !== false,
+    timeZone: TIME_ZONES.includes(m.timeZone) ? m.timeZone : DEFAULT_TIME_ZONE,
+    showClock: m.showClock !== false,
     wander: !!m.wander,
     walkSpeed: clamp(Number(m.walkSpeed) || DEFAULT_CAFE_CONFIG.walkSpeed, 0.3, 1.6),
     closeupHoldSeconds: clamp(Number(m.closeupHoldSeconds) || DEFAULT_CAFE_CONFIG.closeupHoldSeconds, 2, 120),
