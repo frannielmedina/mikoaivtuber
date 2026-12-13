@@ -23,6 +23,8 @@ export type ScreenShareConfig = {
   shiftY: number;        // camera height nudge in metres (+ shows more above the head)
   /** Also capture + play the shared surface's audio (so game sound ends up in the stream). */
   shareAudio: boolean;
+  /** Saved layouts older than this get the current default framing once. */
+  layoutVersion: number;
 };
 
 export const DEFAULT_SCREEN_SHARE_CONFIG: ScreenShareConfig = {
@@ -30,15 +32,33 @@ export const DEFAULT_SCREEN_SHARE_CONFIG: ScreenShareConfig = {
   vdoninjaRoomId: "",
   active: false,
   cornerPosition: "right",
-  fullBodyView: true,
-  boxWidth: 300,
-  boxHeightPct: 85,
+  fullBodyView: false,
+  boxWidth: 576, // px on a 1920-wide stage = 30% of the width at any size
+  boxHeightPct: 95,
   offsetX: 16,
   offsetY: 0,
   zoom: 1,
   shiftY: 0,
   shareAudio: false,
+  layoutVersion: 2,
 };
+
+/** Merge saved settings with the defaults. A share is never auto-resumed. */
+export function restoreScreenShareConfig(saved: Partial<ScreenShareConfig>): ScreenShareConfig {
+  const d = DEFAULT_SCREEN_SHARE_CONFIG;
+  const upgrade =
+    saved.layoutVersion === d.layoutVersion
+      ? {}
+      : {
+          fullBodyView: d.fullBodyView,
+          boxWidth: d.boxWidth,
+          boxHeightPct: d.boxHeightPct,
+          zoom: d.zoom,
+          shiftY: d.shiftY,
+          layoutVersion: d.layoutVersion,
+        };
+  return { ...d, ...saved, ...upgrade, active: false };
+}
 
 let _screenStream: MediaStream | null = null;
 let _videoElement: HTMLVideoElement | null = null;
