@@ -31,7 +31,7 @@ function cornerStyle(corner: GameCorner): CSSProperties {
   return {
     position: "absolute",
     zIndex: 20,
-    ...(corner.startsWith("top") ? { top: m } : { bottom: m }),
+    ...(corner.startsWith("top") ? { top: m } : { bottom: corner === "bottom-left" ? 84 : m }), // clock sits bottom-left
     ...(corner.endsWith("left") ? { left: m } : { right: m }),
   };
 }

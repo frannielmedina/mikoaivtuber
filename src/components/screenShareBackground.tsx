@@ -11,14 +11,13 @@ type Props = {
 };
 
 // ── VDO.Ninja viewer URL ──────────────────────────────────────────────────
-// cleanoutput hides VDO.Ninja's UI, scale=100 stops automatic downscaling
-// (resolution / fps are chosen by the sender), noaudio unless sound is wanted.
+// Only cleanoutput (hides VDO.Ninja's UI) and noaudio are added. Quality and fps
+// are left to VDO.Ninja and whatever the push link asks for.
 function buildViewerUrl(input: string, audio: boolean): string {
   const viewer = toVdoViewerUrl(input) || input;
   try {
     const url = new URL(viewer);
     if (!url.searchParams.has("cleanoutput")) url.searchParams.set("cleanoutput", "1");
-    if (!url.searchParams.has("scale")) url.searchParams.set("scale", "100");
     if (!audio && !url.searchParams.has("noaudio")) url.searchParams.set("noaudio", "1");
     return url.toString();
   } catch {

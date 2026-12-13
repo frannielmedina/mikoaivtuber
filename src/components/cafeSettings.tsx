@@ -1,3 +1,4 @@
+import { TIME_ZONES } from "@/features/clock/clock";
 import React, { useContext, useEffect, useState } from "react";
 import { ViewerContext } from "@/features/vrmViewer/viewerContext";
 import { ProjectorConfig } from "@/features/projector/projectorConfig";
@@ -105,10 +106,32 @@ export const CafeSettings = ({
       <div className="p-16 bg-surface1 rounded-8">
         <div className="font-bold mb-8">Time of day</div>
         <Choice
-          value={cafeConfig.timeOfDay}
-          options={TIME_OF_DAY_OPTIONS.map((o) => ({ id: o.id, label: `${o.emoji} ${o.label}` }))}
-          onChange={(timeOfDay) => cafe({ timeOfDay })}
+          value={cafeConfig.autoTime ? "auto" : cafeConfig.timeOfDay}
+          options={[
+            { id: "auto" as const, label: "🕒 Auto (clock)" },
+            ...TIME_OF_DAY_OPTIONS.map((o) => ({ id: o.id, label: `${o.emoji} ${o.label}` })),
+          ]}
+          onChange={(v) => cafe(v === "auto" ? { autoTime: true } : { autoTime: false, timeOfDay: v })}
         />
+
+        <Check
+          label="Show time and date"
+          hint="Bottom-left corner of the stream."
+          checked={cafeConfig.showClock}
+          onChange={(showClock) => cafe({ showClock })}
+        />
+        <div className="mb-8 text-sm">
+          Time zone{" "}
+          <select
+            className="px-8 py-4 bg-surface3 rounded-8"
+            value={cafeConfig.timeZone}
+            onChange={(e) => cafe({ timeZone: e.target.value })}
+          >
+            {TIME_ZONES.map((z) => (
+              <option key={z} value={z}>{z}</option>
+            ))}
+          </select>
+        </div>
 
         <Check
           label="Walk around the cafe"

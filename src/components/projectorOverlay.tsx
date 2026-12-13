@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { projectorStore } from "@/features/projector/projectorStore";
+import { CSSProperties, ReactNode, useEffect, useRef, useState } from "react";
+import { Clip, projectorStore } from "@/features/projector/projectorStore";
 import { MediaSrc } from "@/features/projector/mediaSource";
 import { quadToMatrix3d } from "@/features/projector/homography";
 
@@ -11,10 +11,11 @@ import { quadToMatrix3d } from "@/features/projector/homography";
 // as seen by the 3D camera. Nothing is shown unless the director reports the screen as
 // visible, so it disappears with the cafe (gaming mode, other backgrounds).
 
+const FADE_MS = 600;
 const BASE_W = 1280;
 const BASE_H = 720;
 
-const Video = ({ media, muted, loop, onEnded, onError }: { media: MediaSrc; muted: boolean; loop: boolean; onEnded?: () => void; onError?: () => void }) => {
+export const Video = ({ media, muted, loop, paused, onEnded, onError }: { media: MediaSrc; muted: boolean; loop: boolean; paused?: boolean; onEnded?: () => void; onError?: () => void }) => {
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -44,6 +45,13 @@ const Video = ({ media, muted, loop, onEnded, onError }: { media: MediaSrc; mute
       hls?.destroy();
     };
   }, [media.src, media.kind]);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (paused) v.pause();
+    else if (v.paused && v.src) v.play().catch(() => {});
+  }, [paused]);
 
   return (
     <video
@@ -88,10 +96,58 @@ export const ProjectorOverlay = ({ sourceAudio }: { sourceAudio: boolean }) => {
   const [failedClip, setFailedClip] = useState<string | null>(null);
 
   const st = projectorStore.state;
-  const isClip = st.phase === "playing" && !!st.clip;
+  const playing = st.phase === "playing" ? st.clip : null;
+
+  // Keep the last clip mounted while it fades to black, then bring the video back.
+  const [shown, setShown] = useState<Clip | null>(null);
+  useEffect(() => {
+    if (playing) {
+      setShown(playing);
+      return;
+    }
+    const id = setTimeout(() => setShown(null), FADE_MS);
+    return () => clearTimeout(id);
+  }, [playing]);
+
+  const clip = playing ?? shown;
+  const holdSource = !!clip || st.paused;
+
+  // YouTube and <video> can pause and resume. Other embeds (Twitch, ...) can't,
+  // so they are removed once faded out and reloaded afterwards.
+  const source = st.source;
+  const isYouTube = !!source && source.src.startsWith("https://www.youtube.com/embed/");
+  const canPause = !!source && (source.kind !== "iframe" || isYouTube);
+  const [unload, setUnload] = useState(false);
+  useEffect(() => {
+    if (!holdSource) {
+      setUnload(false);
+      return;
+    }
+    const id = setTimeout(() => setUnload(true), FADE_MS);
+    return () => clearTimeout(id);
+  }, [holdSource]);
+
+  const sourceFrame = useRef<HTMLIFrameElement>(null);
+  const controlYouTube = () => {
+    if (!isYouTube) return;
+    sourceFrame.current?.contentWindow?.postMessage(
+      JSON.stringify({ event: "command", func: holdSource ? "pauseVideo" : "playVideo", args: [] }),
+      "https://www.youtube.com"
+    );
+  };
+  useEffect(controlYouTube, [holdSource, isYouTube]);
+
   // If a clip's direct video file can't be played, switch to the Twitch embed for that clip.
-  const useFallback = isClip && !!st.clip!.fallback && failedClip === st.clip!.id;
-  const media = isClip ? (useFallback ? st.clip!.fallback! : st.clip!.media) : st.source;
+  const clipMedia = clip ? (clip.fallback && failedClip === clip.id ? clip.fallback : clip.media) : null;
+
+  const layer = (visible: boolean, delayMs = 0) => ({
+    position: "absolute" as const,
+    inset: 0,
+    opacity: visible ? 1 : 0,
+    transition: `opacity ${FADE_MS}ms ease ${delayMs}ms`,
+  });
+  const frame = { width: "100%", height: "100%", border: 0 };
+  const allow = "autoplay *; encrypted-media *; fullscreen; picture-in-picture";
 
   return (
     <div ref={host} style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", overflow: "hidden" }}>
@@ -99,26 +155,43 @@ export const ProjectorOverlay = ({ sourceAudio }: { sourceAudio: boolean }) => {
         ref={surface}
         style={{ position: "absolute", left: 0, top: 0, width: BASE_W, height: BASE_H, transformOrigin: "0 0", display: "none", background: "#000", overflow: "hidden" }}
       >
-        {media &&
-          (media.kind === "iframe" ? (
-            <iframe
-              key={`${isClip ? "clip" : "source"}:${media.src}`}
-              src={media.src}
-              allow="autoplay *; encrypted-media *; fullscreen; picture-in-picture"
-              allowFullScreen
-              style={{ width: "100%", height: "100%", border: 0 }}
-            />
-          ) : (
-            <Video
-              key={`${isClip ? "clip" : "source"}:${media.src}`}
-              media={media}
-              muted={isClip ? false : !sourceAudio}
-              loop={!isClip}
-              onEnded={isClip ? () => projectorStore.finishClip() : undefined}
-              onError={isClip ? () => (st.clip?.fallback ? setFailedClip(st.clip.id) : projectorStore.finishClip()) : undefined}
-            />
-          ))}
+        {source && (canPause || !unload) && (
+          <div style={layer(!holdSource)}>
+            {source.kind === "iframe" ? (
+              <iframe ref={sourceFrame} key={source.src} src={source.src} onLoad={controlYouTube} allow={allow} allowFullScreen style={frame} />
+            ) : (
+              <Video key={source.src} media={source} muted={!sourceAudio} loop paused={holdSource} />
+            )}
+          </div>
+        )}
+        {clip && clipMedia && (
+          // fades in after the video has faded out
+          <ClipLayer key={clip.id} style={layer(!!playing, playing && source ? FADE_MS : 0)}>
+            {clipMedia.kind === "iframe" ? (
+              <iframe key={clipMedia.src} src={clipMedia.src} allow={allow} allowFullScreen style={frame} />
+            ) : (
+              <Video
+                key={clipMedia.src}
+                media={clipMedia}
+                muted={false}
+                loop={false}
+                onEnded={() => projectorStore.finishClip()}
+                onError={() => (clip.fallback ? setFailedClip(clip.id) : projectorStore.finishClip())}
+              />
+            )}
+          </ClipLayer>
+        )}
       </div>
     </div>
   );
+};
+
+// Starts transparent for one frame so the CSS fade-in actually runs.
+const ClipLayer = ({ style, children }: { style: CSSProperties; children: ReactNode }) => {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return <div style={{ ...style, opacity: ready ? style.opacity : 0 }}>{children}</div>;
 };
