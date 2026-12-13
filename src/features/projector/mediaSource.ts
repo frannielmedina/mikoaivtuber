@@ -32,7 +32,7 @@ export function resolveMedia(raw: string, audio: boolean): MediaSrc | null {
       const mute = audio ? 0 : 1;
       return {
         kind: "iframe",
-        src: `https://www.youtube.com/embed/${id}?autoplay=1&mute=${mute}&controls=0&rel=0&playsinline=1&loop=1&playlist=${id}`,
+        src: `https://www.youtube.com/embed/${id}?autoplay=1&mute=${mute}&enablejsapi=1&controls=0&rel=0&playsinline=1&loop=1&playlist=${id}`,
       };
     }
   }

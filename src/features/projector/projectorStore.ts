@@ -23,10 +23,12 @@ type State = {
   clip: Clip | null;
   phase: ClipPhase;
   maxClipSeconds: number;
+  /** The screen is out of sight (screen sharing): hold the permanent video. */
+  paused: boolean;
 };
 
 class ProjectorStore {
-  private s: State = { source: null, sourceKey: "", hasClips: false, twitchConnected: false, clip: null, phase: "idle", maxClipSeconds: 45 };
+  private s: State = { source: null, sourceKey: "", hasClips: false, twitchConnected: false, clip: null, phase: "idle", maxClipSeconds: 45, paused: false };
   private listeners = new Set<() => void>();
   private requestListeners = new Set<(c: Clip) => void>();
   private quadListeners = new Set<(q: Quad | null) => void>();
@@ -71,6 +73,9 @@ class ProjectorStore {
   setClipAvailability(hasClips: boolean, twitchConnected: boolean) {
     if (hasClips === this.s.hasClips && twitchConnected === this.s.twitchConnected) return;
     this.set({ hasClips, twitchConnected });
+  }
+  setPaused(paused: boolean) {
+    if (paused !== this.s.paused) this.set({ paused });
   }
   setMaxClipSeconds(n: number) {
     this.s.maxClipSeconds = n;
