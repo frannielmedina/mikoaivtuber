@@ -21,8 +21,8 @@ type Props = {
 export default function VrmViewer({
   cornerMode = false,
   cornerPosition = "right",
-  boxWidth = 300,
-  boxHeightPct = 85,
+  boxWidth = 576,
+  boxHeightPct = 95,
   offsetX = 16,
   offsetY = 0,
 }: Props) {
@@ -56,7 +56,7 @@ export default function VrmViewer({
   // Corner box position inside the stage (works for left / center / right).
   const cornerStyle: CSSProperties = {
     bottom: offsetY,
-    width: boxWidth,
+    width: `${(boxWidth / 1920) * 100}%`, // same look at 720p and 1080p
     height: `${boxHeightPct}%`,
     ...(cornerPosition === "left"
       ? { left: offsetX }

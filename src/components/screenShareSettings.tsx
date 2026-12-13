@@ -140,7 +140,7 @@ export const ScreenShareSettings = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-16 mt-12">
             <Slide label="Box width" value={config.boxWidth} min={160} max={900} step={10}
-              fmt={(v) => `${v}px`} onChange={(v) => update({ boxWidth: v })} />
+              fmt={(v) => `${Math.round((v / 1920) * 100)}% of width`} onChange={(v) => update({ boxWidth: v })} />
             <Slide label="Box height" value={config.boxHeightPct} min={30} max={100} step={1}
               fmt={(v) => `${v}%`} onChange={(v) => update({ boxHeightPct: v })} />
             <Slide label="Distance from side" value={config.offsetX} min={0} max={600} step={4}
