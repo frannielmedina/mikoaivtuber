@@ -65,7 +65,7 @@ type Tod = {
 const TOD: Record<TimeOfDay, Tod> = {
   day: { skyTop: "#7cc8ff", skyBottom: "#e6f6ff", ambient: 0xffffff, dir: 0xffffff, lamp: 0.0, shaft: 0.22, shaftColor: "#fff2c0", grade: null },
   sunset: { skyTop: "#ff8f9c", skyBottom: "#ffd9a0", ambient: 0xffdcc0, dir: 0xffb98a, lamp: 0.55, shaft: 0.34, shaftColor: "#ffaa66", grade: 0xffd3b4 },
-  night: { skyTop: "#161a45", skyBottom: "#4b4488", ambient: 0x8f9ce0, dir: 0xaab4ff, lamp: 1.0, shaft: 0.12, shaftColor: "#b8ccff", grade: 0x4b569c },
+  night: { skyTop: "#161a45", skyBottom: "#4b4488", ambient: 0xffead6, dir: 0xffdcb8, lamp: 1.0, shaft: 0.12, shaftColor: "#b8ccff", grade: 0xfff0e2 },
 };
 
 const C = {
@@ -148,6 +148,8 @@ export class CafeScene {
   private _steam: { sprite: THREE.Sprite; base: THREE.Vector3; ph: number }[] = [];
   private _windowGlow!: THREE.MeshBasicMaterial[];
   private _grade!: THREE.Mesh;
+  /** Materials seen through the windows, darkened at night (the room itself stays lit). */
+  private _outdoor: { mat: THREE.MeshBasicMaterial | THREE.MeshToonMaterial; color: THREE.Color; emissive?: THREE.Color }[] = [];
 
   constructor() {
     this.group.name = "CafeScene";
@@ -276,6 +278,11 @@ export class CafeScene {
     const t = TOD[tod];
     this.paintSky(tod);
     this._stars.visible = tod === "night";
+    const outside = new THREE.Color(tod === "night" ? 0x3d4478 : 0xffffff);
+    this._outdoor.forEach(({ mat, color, emissive }) => {
+      mat.color.copy(color).multiply(outside);
+      if (emissive) (mat as THREE.MeshToonMaterial).emissive.copy(emissive).multiply(outside);
+    });
     this._shafts.forEach((s) => {
       const m = s.material as THREE.MeshBasicMaterial;
       m.color.set(t.shaftColor);
@@ -634,6 +641,24 @@ export class CafeScene {
     t2.scale.setScalar(0.62);
     t2.position.set(3.2, 0, z0 - 10);
     g.add(t2);
+
+    // Give the outdoor pieces their own materials, so darkening them leaves the room alone.
+    const own = new Map<THREE.Material, THREE.Material>();
+    [ground, path, tree, t2].forEach((root) => {
+      root.userData.dynamic = true; // keep out of mergeStatics
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.material === inkMaterial) return;
+        const src = m.material as THREE.MeshToonMaterial;
+        let mat = own.get(src) as THREE.MeshToonMaterial | undefined;
+        if (!mat) {
+          mat = src.clone();
+          own.set(src, mat);
+          this._outdoor.push({ mat, color: mat.color.clone(), emissive: mat.emissive?.clone() });
+        }
+        m.material = mat;
+      });
+    });
 
     // Petals
     const N = 110;
