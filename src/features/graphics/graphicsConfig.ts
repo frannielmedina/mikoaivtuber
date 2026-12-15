@@ -9,7 +9,7 @@ export type HardwareTier = QualityPreset;
 export type GraphicsConfig = {
   /** Detect the hardware and keep resolution scale adjusted live to hold the target FPS. */
   autoQuality: boolean;
-  /** Maximum render FPS. 0 = unlimited (follow the monitor refresh rate). */
+  /** Maximum render FPS (never above 60; 0 or a higher saved value is treated as 60). */
   fpsLimit: number;
   /** Multiplier on the device pixel ratio (0.4 – 2). Lower = blurrier but lighter. */
   resolutionScale: number;
@@ -41,7 +41,8 @@ export const DEFAULT_GRAPHICS_CONFIG: GraphicsConfig = {
   lightElevation: 35,
 };
 
-export const FPS_OPTIONS = [0, 15, 24, 30, 45, 60, 90, 120];
+// Capped at 60: higher / unlimited rates made animation timing unstable and weren't needed for streaming.
+export const FPS_OPTIONS = [15, 24, 30, 45, 60];
 
 export const QUALITY_PRESETS: Record<
   QualityPreset,
