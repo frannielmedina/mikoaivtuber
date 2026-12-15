@@ -306,7 +306,7 @@ export const AlertOverlay = () => {
       {/* centred, one at a time (below the raid / welcome captions) */}
       {current && (
         <div
-          className="absolute left-0 right-0 z-40 flex flex-col items-center pointer-events-none"
+          className="absolute left-0 right-0 z-[60] flex flex-col items-center pointer-events-none"
           style={{ top: 92 }}
         >
           <EventAlert key={current.id} alert={current} onDone={(id) => alertQueue.remove(id)} />
@@ -316,7 +316,7 @@ export const AlertOverlay = () => {
       {/* corner: ad break + poll */}
       {(ads.length > 0 || poll) && (
         <div
-          className="absolute top-16 right-16 z-40 flex flex-col items-end pointer-events-none"
+          className="absolute top-16 right-16 z-[60] flex flex-col items-end pointer-events-none"
           style={{ maxHeight: "calc(100% - 32px)" }}
         >
           {ads.map((a) => (

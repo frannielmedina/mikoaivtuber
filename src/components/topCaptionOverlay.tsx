@@ -16,7 +16,7 @@ export const TopCaptionOverlay = ({ captionStyle = DEFAULT_CAPTION_STYLE }: { ca
 
   return (
     <div
-      className="absolute left-0 right-0 top-8 z-50 flex flex-col items-center gap-4 pointer-events-none select-none"
+      className="absolute left-0 right-0 top-8 z-[60] flex flex-col items-center gap-4 pointer-events-none select-none"
       style={{ padding: "0 16px" }}
     >
       <style>{CSS}</style>

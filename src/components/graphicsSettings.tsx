@@ -158,13 +158,13 @@ export const GraphicsSettings = ({ config, onChangeConfig }: Props) => {
         <div className="mb-16">
           <div className="font-bold mb-4">FPS limit</div>
           <select
-            value={config.fpsLimit}
+            value={config.fpsLimit > 0 ? Math.min(60, config.fpsLimit) : 60}
             onChange={(e) => update({ fpsLimit: Number(e.target.value) })}
             className="px-16 py-8 bg-surface3 hover:bg-surface3-hover rounded-8"
           >
             {FPS_OPTIONS.map((f) => (
               <option key={f} value={f}>
-                {f === 0 ? "Unlimited (match monitor)" : `${f} FPS`}
+                {`${f} FPS`}
               </option>
             ))}
           </select>
