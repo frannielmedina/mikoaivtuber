@@ -934,9 +934,17 @@ function Home() {
             : e.type === "mikoWon"
             ? "[Game] The Connect 4 game is over and YOU won! Gloat playfully in one short sentence, then invite chat to a rematch with !c4."
             : "[Game] The Connect 4 game ended in a draw. React in one short sentence and invite chat to try again with !c4.";
-        sendPromptStable(prompt);
+        // Game announcements are not messages to her: no camera close-up. After the
+        // "started" announcement (the rules explanation) the game itself may begin.
+        viewer.cafe.setQuietSpeech(true);
+        Promise.resolve(sendPromptStable(prompt))
+          .catch(() => {})
+          .finally(() => {
+            viewer.cafe.setQuietSpeech(false);
+            if (e.type === "started") gameManager.beginPlay();
+          });
       }),
-    [sendPromptStable]
+    [sendPromptStable, viewer]
   );
 
   const { startAdCountdown, handleAdBreakBegin } = useAdBreak({
@@ -1232,11 +1240,11 @@ function Home() {
           onSub: (name, tier) => fireSubAlert(name, tier, sendPromptStable),
           onGiftSub: (name, total, tier) => fireGiftSubAlert(name, total, tier, sendPromptStable),
           onAdBreakBegin: (seconds, startedAt) => handleAdBreakBegin(seconds, startedAt),
-          onResub: (name, months, streak) => {
+          onResub: (name, months, streak, message) => {
             if (streak !== null) {
-              fireStreakAlert(name, streak, sendPromptStable);
+              fireStreakAlert(name, streak, sendPromptStable, message);
             } else {
-              fireResubAlert(name, months, sendPromptStable);
+              fireResubAlert(name, months, sendPromptStable, message);
             }
           },
           onBits: (name, bits, message) => fireBitsAlert(name, bits, message, sendPromptStable),
