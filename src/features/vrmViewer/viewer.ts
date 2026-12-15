@@ -65,7 +65,7 @@ export class Viewer {
   // model (head-to-toe, including hair/ears) and backs the camera off just
   // far enough to guarantee the whole body fits in frame — instead of a
   // fixed guessed distance that only worked for one model's proportions.
-  private _fullBodyView = true;
+  private _fullBodyView = false;
   private _resizeObserver?: ResizeObserver;
   // Real bounding box of the currently loaded model, measured right after
   // load (bind/idle pose). Used to drive the full-body auto-fit above.
