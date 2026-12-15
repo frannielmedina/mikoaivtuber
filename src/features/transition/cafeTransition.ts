@@ -98,3 +98,45 @@ export async function runResetSequence(viewer: Viewer, cleanup: () => Promise<vo
     running = false;
   }
 }
+
+/**
+ * Cafe <-> gaming mode switch. The Café Mochi doors close, the scene is swapped behind them and the
+ * doors open on the new scene:
+ *  - toGaming: the 3D cafe is switched off, the corner "facecam" Miko + the shared screen take over
+ *  - back to the cafe: the 3D cafe is loaded again and shown when the doors open
+ * `apply` flips the app state (start / stop the screen share). If another sequence is already running
+ * the switch just happens without the doors.
+ */
+export async function runSceneSwitch(viewer: Viewer, apply: () => void, toGaming: boolean): Promise<void> {
+  if (cafeTransition.get().busy) {
+    apply();
+    return;
+  }
+  const until = async (cond: () => boolean, timeoutMs: number) => {
+    const t0 = performance.now();
+    while (!cond() && performance.now() - t0 < timeoutMs) await sleep(50);
+  };
+  try {
+    // 1. doors close; once they are shut the scene behind them goes dark
+    cafeTransition.set({ ...IDLE, busy: true, visible: true, open: false });
+    await sleep(DOORS_MS + 100);
+    cafeTransition.set({ shade: 0.9, shadeMs: 400 });
+    await sleep(450);
+
+    // 2. swap the scene behind the closed doors
+    apply();
+    if (toGaming) {
+      await until(() => !viewer.cafe.active, 3000); // 3D environment unloaded
+      await sleep(1200); // corner box + shared screen settle
+    } else {
+      await until(() => viewer.cafe.active, 3000); // 3D environment loaded again
+      await sleep(900);
+    }
+
+    // 3. doors open on the new scene
+    cafeTransition.set({ open: true, shade: 0, shadeMs: 900 });
+    await sleep(DOORS_MS);
+  } finally {
+    cafeTransition.set({ ...IDLE });
+  }
+}
