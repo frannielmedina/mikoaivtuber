@@ -29,6 +29,8 @@ export type Connect4Session = {
   starter: string;
   message: string;
   thinking: boolean;
+  /** Miko is still explaining the rules: moves are not accepted yet. */
+  explaining?: boolean;
   moves: number;
   updatedAt: number;
 };
@@ -53,6 +55,7 @@ class GameManager {
   private endTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private lastMoveBy = new Map<string, number>();
+  private explainTimer: ReturnType<typeof setTimeout> | null = null;
 
   // ── store ──────────────────────────────────────────────────────────────────
   subscribe(fn: Listener): () => void {
@@ -100,9 +103,16 @@ class GameManager {
       starter: by,
       message: this.cfg.whoCanPlay === "starter" ? `${by} vs Miko — ${by} goes first` : "Chat vs Miko — chat goes first",
       thinking: false,
+      explaining: this.cfg.aiCommentary,
       moves: 0,
       updatedAt: Date.now(),
     };
+    if (this.session.explaining) {
+      this.session.message = "Miko is explaining the rules…";
+      // safety net: never stay locked if the explanation never finishes (no API key, TTS error …)
+      if (this.explainTimer) clearTimeout(this.explainTimer);
+      this.explainTimer = setTimeout(() => this.beginPlay(), 45000);
+    }
     this.lastMoveBy.clear();
     this.idleTimer = setInterval(() => {
       const s = this.session;
@@ -113,6 +123,18 @@ class GameManager {
     this.emit();
     this.fire({ type: "started", by });
     return true;
+  }
+
+  /** Miko finished explaining: the game can really start now. */
+  beginPlay(): void {
+    if (this.explainTimer) clearTimeout(this.explainTimer);
+    this.explainTimer = null;
+    const s = this.session;
+    if (!s || s.status !== "playing" || !s.explaining) return;
+    this.patch({
+      explaining: false,
+      message: this.cfg.whoCanPlay === "starter" ? `${s.starter} vs Miko — ${s.starter} goes first` : "Chat vs Miko — chat goes first",
+    });
   }
 
   stop(why = "ended"): void {
@@ -134,6 +156,8 @@ class GameManager {
     if (this.idleTimer) clearInterval(this.idleTimer);
     if (includeEnd && this.endTimer) clearTimeout(this.endTimer);
     this.aiTimer = this.idleTimer = null;
+    if (this.explainTimer) clearTimeout(this.explainTimer);
+    this.explainTimer = null;
     if (includeEnd) this.endTimer = null;
   }
 
@@ -146,7 +170,7 @@ class GameManager {
   /** `col` is 0-based. `local` = the streamer clicking the board / typing in the text box. */
   humanMove(col: number, by: string, local = false, isMod = false): boolean {
     const s = this.session;
-    if (!s || s.status !== "playing" || s.turn !== 1 || s.thinking) return false;
+    if (!s || s.status !== "playing" || s.turn !== 1 || s.thinking || s.explaining) return false;
     if (col < 0 || col >= COLS) return false;
 
     if (!local && this.cfg.whoCanPlay === "starter" && !isMod && by.toLowerCase() !== s.starter.toLowerCase()) {
