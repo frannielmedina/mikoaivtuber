@@ -20,6 +20,8 @@ const LIGHT_SCALE = Math.PI;
 export class Viewer {
   public isReady: boolean;
   public model?: Model;
+  /** performance.now() of the last VRM that finished loading (the loading / reset sequences wait on it). */
+  public lastVrmLoadedAt = 0;
 
   private _renderer?: THREE.WebGLRenderer;
   private _clock: THREE.Clock;
@@ -142,6 +144,7 @@ export class Viewer {
       this.model.vrm.scene.traverse((obj) => { obj.frustumCulled = false; });
       this._scene.add(this.model.vrm.scene);
       this.cafe.setModel(this.model);
+      this.lastVrmLoadedAt = performance.now();
       preloadAllVrma(); // warm the cache for /poses/*.vrma in the background
 
       const box = new THREE.Box3().setFromObject(this.model.vrm.scene);
