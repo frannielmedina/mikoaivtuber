@@ -37,6 +37,9 @@ export class Model {
   public hipsHeight = 0.8;
   /** vrm.scene.rotation.y right after loading (π for VRM 0.x models). */
   public baseYaw = 0;
+  /** While true (seated / patting the cat / carrying coffee) full-body poses are deferred; only face + hands run. */
+  public bodyLocked = false;
+  private _deferredPose?: string;
   private _speaking = false;
   private _gestures?: GestureEffects;
   private _volume = 0;
@@ -102,6 +105,8 @@ export class Model {
       this.talk = undefined;
       this.actions = undefined;
       this._speaking = false;
+      this.bodyLocked = false;
+      this._deferredPose = undefined;
       this._vrmaActions.clear();
       this._currentVrma = undefined;
       this._currentVrmaTag = undefined;
@@ -207,6 +212,20 @@ export class Model {
     return this._vrmaWeight();
   }
 
+  /** Play the body pose that was held back while she was seated (called as she stands up). */
+  public flushDeferredPose(): void {
+    const pose = this._deferredPose;
+    this._deferredPose = undefined;
+    if (!pose || !this.vrm) return;
+    if (isVrmaTag(pose)) {
+      cancelPose(this.vrm);
+      this.playVrma(pose).catch((err) => console.warn("[vrma] playback failed", err));
+    } else {
+      this.stopVrma();
+      playPose(this.vrm, pose);
+    }
+  }
+
   public async speak(buffer: ArrayBuffer, screenplay: Screenplay) {
     this.emoteController?.playEmotion(screenplay.expression);
 
@@ -215,6 +234,10 @@ export class Model {
         // Facial gesture ([wink], [closeup]...) — layered on the face, body keeps doing
         // whatever it's doing (idle / VRMA / pose).
         this._gestures?.play(screenplay.pose);
+      } else if (this.bodyLocked) {
+        // She is sitting at a table / patting the cat: no body poses now. Remember the last one
+        // and play it when she stands up (see flushDeferredPose).
+        this._deferredPose = screenplay.pose;
       } else if (isVrmaTag(screenplay.pose)) {
         // Full-body .vrma animation (runs through the mixer).
         // Not awaited so speech never waits for the file to load.
