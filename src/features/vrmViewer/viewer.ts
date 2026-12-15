@@ -17,6 +17,9 @@ import {
 // Converts the old (pre-r155 "legacy lights") intensity values to the physically-based scale.
 const LIGHT_SCALE = Math.PI;
 
+/** The render loop never runs faster than this. */
+const MAX_FPS = 60;
+
 export class Viewer {
   public isReady: boolean;
   public model?: Model;
@@ -133,7 +136,12 @@ export class Viewer {
     const want = this._cafeEnabled && !this._isScreenShareFraming;
     if (want === this.cafe.active) return;
     this.cafe.setActive(want);
-    if (!want) this.applyDefaultFraming(); // back to the classic camera
+    if (!want) {
+      // Leaving the cafe: keep the corner "facecam" framing when that is why it was switched off
+      // (gaming mode / screen share). Resetting to the close-up here is what cropped Miko to her upper body.
+      if (this._isScreenShareFraming) this.applyScreenShareFraming();
+      else this.applyDefaultFraming(); // back to the classic camera
+    }
   }
 
   public loadVrm(url: string) {
@@ -297,7 +305,8 @@ export class Viewer {
    * (the "low" tier) is held to 30 so it doesn't thrash trying to do 60.
    */
   private targetFps(): number {
-    const user = this._gfx.fpsLimit;
+    // Hard ceiling of 60 FPS: 0 ("unlimited") and 90 / 120 from older saved settings count as 60.
+    const user = this._gfx.fpsLimit > 0 ? Math.min(MAX_FPS, this._gfx.fpsLimit) : MAX_FPS;
     if (!this._gfx.autoQuality) return user;
     const hw = detectHardware();
     const tierCap = hw.tier === "low" && hw.gpuKnown ? 30 : 0;
