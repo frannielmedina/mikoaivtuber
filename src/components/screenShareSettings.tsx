@@ -90,7 +90,7 @@ export const ScreenShareSettings = ({
             <button
               onClick={() => update({ fullBodyView: true })}
               className={`p-12 rounded-8 border-2 text-left transition-all ${
-                config.fullBodyView || config.fullBodyView === undefined
+                config.fullBodyView === true
                   ? "border-primary bg-primary/10"
                   : "border-surface3 bg-surface3 hover:border-primary/50"
               }`}
@@ -103,7 +103,7 @@ export const ScreenShareSettings = ({
             <button
               onClick={() => update({ fullBodyView: false })}
               className={`p-12 rounded-8 border-2 text-left transition-all ${
-                config.fullBodyView === false
+                !config.fullBodyView
                   ? "border-primary bg-primary/10"
                   : "border-surface3 bg-surface3 hover:border-primary/50"
               }`}
