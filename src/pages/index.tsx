@@ -23,6 +23,8 @@ import { TwitchOverlay } from "@/components/twitchOverlay";
 import { ScreenShareBackground } from "@/components/screenShareBackground";
 import { BackgroundRenderer } from "@/components/backgroundRenderer";
 import { LoadingScreen } from "@/components/loadingScreen";
+import { CafeTransitionOverlay } from "@/components/cafeDoors";
+import { runResetSequence, waitForVrmLoad } from "@/features/transition/cafeTransition";
 import { TTSConfig, DEFAULT_TTS_CONFIG } from "@/features/tts/ttsConfig";
 import {
   TwitchConfig,
@@ -153,6 +155,8 @@ function Home() {
   const uiVisible = useAutoHide(3000);
 
   const [isLoading, setIsLoading] = useState(true);
+  // The model starts loading once the creator splash is gone (the doors are on screen by then).
+  const [loadStarted, setLoadStarted] = useState(false);
   const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME);
   const [fallbackMessage, setFallbackMessage] = useState("");
   const [aiConfig, setAiConfig] = useState<AIProviderConfig>(DEFAULT_AI_CONFIG);
@@ -348,7 +352,7 @@ function Home() {
   // ── Character cards (prompt, LLM, TTS, VRM, knowledge, memory) ─────────────
   const characters = useCharacters({
     viewer,
-    vrmEnabled: viewerReady && !isLoading,
+    vrmEnabled: viewerReady && loadStarted,
     aiConfig,
     ttsConfig,
     koeiroParam,
@@ -431,18 +435,24 @@ function Home() {
     viewer.cafe.setConversationBusy(chatProcessing);
   }, [chatProcessing, viewer]);
 
-  // `by` = who ran !reset in Twitch chat. When given, the (now empty) history gets a
-  // single confirmation line and the caption shows it too.
-  const handleResetCommand = useCallback((by?: string) => {
-    const note = by ? `✅ chat history cleared by ${by}` : "";
-    setChatLog(note ? [{ role: "assistant", content: note }] : []);
-    setAssistantMessage(note);
+  // !reset: Miko walks out of the cafe, the lights go off, the doors close on "Cleaning up..." and the
+  // chat history + model are reset behind them; then the doors open and she comes back in.
+  // (`by` = who ran it, kept for the signature; the old "chat history cleared by …" line is gone.)
+  const handleResetCommand = useCallback((_by?: string) => {
+    // Stop anything that is still being processed right away
     twitchQueueRef.current = [];
     twitchProcessingRef.current = false;
     setActiveTwitchMessage(null);
     setTwitchQueueCount(0);
-    reloadActiveVrm();
-  }, [reloadActiveVrm]);
+
+    void runResetSequence(viewer, async () => {
+      setChatLog([]);
+      setAssistantMessage("");
+      const since = performance.now();
+      reloadActiveVrm();
+      await waitForVrmLoad(viewer, since);
+    });
+  }, [reloadActiveVrm, viewer, setAssistantMessage]);
 
   const handleLoadSettings = useCallback((snapshot: SettingsSnapshot) => {
     if (snapshot.characters) {
@@ -842,7 +852,7 @@ function Home() {
     (async () => {
       fireRaidAlert(name, viewers);
       topCaptionStore.show("raid-welcome", "WELCOME RAIDERS~!", 30000);
-      viewer.model?.playVrma("wave").catch(() => {});
+      if (!viewer.model?.bodyLocked) viewer.model?.playVrma("wave").catch(() => {});
 
       await sendChatRef.current(
         `[Twitch Raid] ${name} just raided the channel with ${viewers} ${viewers === 1 ? "viewer" : "viewers"}! Welcome the raiders warmly and thank ${name} by name, then give a short, excited introduction of ${name} as if you were presenting them to chat (only mention things you actually know; do not invent facts about them). A few sentences at most.`
@@ -1648,8 +1658,9 @@ function Home() {
       <Meta />
 
       {isLoading && (
-        <LoadingScreen onComplete={() => setIsLoading(false)} />
+        <LoadingScreen onStartLoading={() => setLoadStarted(true)} onComplete={() => setIsLoading(false)} />
       )}
+      <CafeTransitionOverlay />
 
       <BackgroundRenderer config={backgroundConfig} stageFixed={stageSize !== "free"} />
 
