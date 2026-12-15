@@ -173,6 +173,12 @@ export const CafeSettings = ({
           checked={cafeConfig.activities.coffee}
           onChange={(coffee) => cafe({ activities: { ...cafeConfig.activities, coffee } })}
         />
+        <Check
+          label="Read a book"
+          hint="Takes a book from the bookshelf, reads it at a table (turning pages), then puts it back."
+          checked={cafeConfig.activities.read}
+          onChange={(read) => cafe({ activities: { ...cafeConfig.activities, read } })}
+        />
         <div className="font-bold mb-8">How often</div>
         <Choice<ActivityRate>
           value={cafeConfig.activityRate}
@@ -184,7 +190,7 @@ export const CafeSettings = ({
           format={(v) => `${v} s`} onChange={(sitSeconds) => cafe({ sitSeconds })}
         />
         <div className="flex flex-wrap gap-8">
-          {([["sit", "☕ Sit now"], ["cat", "🐱 Pat the cat now"], ["coffee", "🫖 Serve coffee now"]] as [ActivityName, string][]).map(([n, label]) => (
+          {([["sit", "☕ Sit now"], ["cat", "🐱 Pat the cat now"], ["coffee", "🫖 Serve coffee now"], ["read", "📖 Read a book now"]] as [ActivityName, string][]).map(([n, label]) => (
             <button key={n} onClick={() => act(n)} className="px-16 py-8 rounded-oval border-2 border-surface3 bg-surface1 hover:bg-surface3 font-bold text-sm">
               {label}
             </button>
