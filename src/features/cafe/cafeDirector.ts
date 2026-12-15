@@ -5,7 +5,7 @@ import { CafeScene, Seat, Waypoint } from "./cafeScene";
 import { ActivityName, CafeConfig, DEFAULT_CAFE_CONFIG, sanitizeCafeConfig } from "./cafeConfig";
 import { bone } from "./ik";
 import { ArmGoal } from "./actionController";
-import { BOARD_TOP_Y } from "./cafeProps";
+import { BOARD_TOP_Y, BOOK } from "./cafeProps";
 import { Connect4Session, gameManager } from "../games/gameManager";
 import { Clip, projectorStore } from "../projector/projectorStore";
 import { effectsBus, EffectEvent } from "../effects/effectsBus";
@@ -41,6 +41,7 @@ const smooth = (t: number) => {
 };
 const now = () => performance.now() / 1000;
 
+const BOOK_REST_Y = 0.775 + 0.004; // book back cover resting on a table top
 const CLOSE_FOV = 28;
 const CLOSE_DIST = 1.75;
 const SEAT_HIP_ABOVE_SEAT = 0.09; // hips sit this far above the seat surface
@@ -73,6 +74,14 @@ export class CafeDirector {
   private _base: BaseShot = "wide";
   private _closeup = false;
   private _busy = false;
+  /** True while she speaks a system prompt (game announcements …): no camera close-up for those. */
+  private _quiet = false;
+  /** 0 = coffee cup set down on the table, 1 = cup in her hand (eased). */
+  private _cupHold = 1;
+  // finger grip goals for this frame (0 open … 1 closed), eased inside BodyActions
+  private _gripL = 0;
+  private _gripR = 0;
+  private _m4 = new THREE.Matrix4();
   private _idleSince = 0; // wall-clock ms: the hold timer is real time, not frame time
   private _time = 0;
   private _snap = true;
@@ -235,12 +244,26 @@ export class CafeDirector {
   }
 
   setConversationBusy(busy: boolean) {
-    this._busy = busy;
-    if (busy) this.notifyConversation();
+    this._busy = busy; // the close-up itself is handled in updateShotLogic (so quiet speech can opt out)
+  }
+
+  /**
+   * Speech that was NOT caused by someone writing to her (Connect 4 announcements …):
+   * no close-up, she stays on whatever she is doing.
+   */
+  setQuietSpeech(quiet: boolean) {
+    this._quiet = quiet;
+    if (quiet) this._closeup = false;
+  }
+
+  /** Someone is talking to her / she is answering (real conversation, not a quiet system prompt). */
+  private get convoActive(): boolean {
+    return (this._busy || !!this._model?.isSpeaking) && !this._quiet;
   }
 
   /** Someone just sent a message: cut to the close-up right away. */
   notifyConversation() {
+    this._quiet = false;
     this._closeup = true;
     this._idleSince = performance.now();
   }
@@ -295,10 +318,9 @@ export class CafeDirector {
   }
 
   private updateShotLogic() {
-    const speaking = !!this._model?.isSpeaking;
     if (this._activity === "clip") {
       this._closeup = false; // stay on the projector while she gives the shoutout
-    } else if (this._busy || speaking) {
+    } else if (this.convoActive) {
       this._closeup = true;
       this._idleSince = performance.now();
     } else if (this._closeup) {
@@ -341,6 +363,8 @@ export class CafeDirector {
     this._twistK = 0;
     this._headPitch = 0;
     this._lean = 0;
+    this._gripL = 0;
+    this._gripR = 0;
 
     const toCam = Math.atan2(cam.position.x - this._pos.x, cam.position.z - this._pos.y);
 
@@ -486,7 +510,7 @@ export class CafeDirector {
   /** Start one of the idle activities right now. Returns false if she can't. */
   triggerActivity(name: ActivityName): boolean {
     if (!this._active || !this._model?.vrm) return false;
-    const plan = name === "sit" ? this.buildSit() : name === "cat" ? this.buildCat() : this.buildCoffee();
+    const plan = name === "sit" ? this.buildSit() : name === "cat" ? this.buildCat() : name === "read" ? this.buildRead() : this.buildCoffee();
     if (!plan) return false;
     this.startSteps(name, [...this.standFirst(), ...plan.steps], plan.base);
     plan.setup?.();
@@ -496,7 +520,7 @@ export class CafeDirector {
   private maybeStartActivity(): boolean {
     const cfg = this._cfg;
     if (cfg.activityRate === "off" || this._closeup || now() < this._cooldownUntil) return false;
-    const enabled = (["sit", "cat", "coffee"] as ActivityName[]).filter((n) => cfg.activities[n]);
+    const enabled = (["sit", "cat", "coffee", "read"] as ActivityName[]).filter((n) => cfg.activities[n]);
     if (!enabled.length) return false;
     const p = { rare: 0.12, normal: 0.3, often: 0.55 }[cfg.activityRate];
     if (Math.random() > p) return false;
@@ -662,6 +686,8 @@ export class CafeDirector {
       enter: () => {
         t = 0;
         this.setPull(seat, 1); // push the chair back
+        // poses the AI asked for while she was seated are played now, as she gets up
+        this._model?.flushDeferredPose();
       },
       run: (dt) => {
         t += dt;
@@ -686,8 +712,9 @@ export class CafeDirector {
   }
 
   // ── arm helpers ──
-  private setArms(left: ArmGoal | null, right: ArmGoal | null) {
-    if (this._model?.isSpeaking) return; // leave the arms free for talking gestures
+  private setArms(left: ArmGoal | null, right: ArmGoal | null, keepWhileSpeaking = false) {
+    // leave the arms free for talking gestures (unless this hand is busy: patting the cat, setting a cup down)
+    if (this._model?.isSpeaking && !keepWhileSpeaking) return;
     this._arms.left = left;
     this._arms.right = right;
   }
@@ -714,10 +741,12 @@ export class CafeDirector {
     const idle: Step = {
       name: "sit-idle",
       enter: () => (t0 = now()),
-      run: () => {
-        this.seatedRest(seat, true);
+      run: (dt) => {
+        this.seatedRest(seat, true, dt);
         this._twistK = 0.55;
-        return now() - t0 >= secs;
+        if (this.convoActive) t0 += dt; // talking time doesn't count as sitting time
+        // she only gets up once she is done talking AND has picked her cup up again
+        return now() - t0 >= secs && !this.convoActive && this._cupHold > 0.97;
       },
       exit: () => (cup.visible = false),
     };
@@ -728,8 +757,12 @@ export class CafeDirector {
     };
   }
 
-  /** Hands resting on the table (right hand holds a cup and sips every few seconds). */
-  private seatedRest(seat: Seat, cup: boolean) {
+  /**
+   * Hands resting on the table; the right hand holds a cup and sips every few seconds.
+   * While someone is talking to her (or she is answering) she sets the cup down on the table,
+   * and picks it up again when the conversation is over.
+   */
+  private seatedRest(seat: Seat, cup: boolean, dt = 1 / 60) {
     const T = seat.table >= 0 ? this.cafe.tables[seat.table] : null;
     const y = seat.table >= 0 ? BOARD_TOP_Y : seat.topY + 0.16;
     const hip = this._hips;
@@ -742,20 +775,37 @@ export class CafeDirector {
     const leftT = rest(1, 0.36, 0.17);
     const rightT = rest(-1, 0.42, 0.12);
 
-    // sip: bring the cup to the mouth for a moment every 9 s
+    const talking = this.convoActive;
+    this._cupHold += ((talking ? 0 : 1) - this._cupHold) * (1 - Math.exp(-3.2 * dt));
+    if (Math.abs((talking ? 0 : 1) - this._cupHold) < 0.005) this._cupHold = talking ? 0 : 1;
+    const e = smooth(this._cupHold);
+
+    // sip: bring the cup to the mouth for a moment every 9 s (never while talking / still picking it up)
     const ph = now() % 9;
     let u = 0;
-    if (cup && ph < 2.0) {
+    if (cup && !talking && this._cupHold > 0.97 && ph < 2.0) {
       const x = ph / 2.0;
       u = smooth(x / 0.35) * (1 - smooth((x - 0.65) / 0.35));
     }
     const mouth = this._t2.copy(this._head).addScaledVector(this._fwd, 0.13);
     mouth.y -= 0.07;
-    const r = rightT.clone().lerp(mouth, u);
-    this.setArms(this.goal(leftT, "left"), this.goal(r, "right"));
+    const inHand = rightT.clone().lerp(mouth, u);
+    // where the cup stands when it is set down: on the table just beside her resting hand
+    const onTable = rightT.clone().addScaledVector(this._left, -0.1);
+    const cupAt = onTable.clone().lerp(inHand, e);
 
-    this.cafe.handCup.visible = cup && !this._model?.isSpeaking;
-    this.cafe.handCup.position.set(r.x, r.y - 0.04, r.z);
+    // the right hand follows the cup while it is being set down / picked up, otherwise it rests
+    const reaching = cup && this._cupHold > 0.02;
+    this.setArms(
+      this.goal(leftT, "left"),
+      this.goal(reaching ? cupAt : rightT, "right"),
+      reaching // setting the cup down must not be cut off by the talking gestures
+    );
+
+    // fingers close around the mug as soon as the hand starts to lift it, and let go once it is down
+    if (cup) this._gripR = clamp(this._cupHold * 6, 0, 1) * 0.8;
+    this.cafe.handCup.visible = cup;
+    this.cafe.handCup.position.set(cupAt.x, cupAt.y - 0.04, cupAt.z);
   }
 
   /** Stand next to the window bench and pat the cat; the camera moves in to show it. */
@@ -785,11 +835,13 @@ export class CafeDirector {
         target.y += 0.012 * (1 + Math.sin(w * t * 2));
         target.z += Math.cos(w * t) * 0.015;
         const gPat = this.goal(target, side, 0.9);
-        this.setArms(side === "left" ? gPat : null, side === "right" ? gPat : null);
+        // keepWhileSpeaking: she goes on patting the cat while she talks (the other hand is free to gesture)
+        this.setArms(side === "left" ? gPat : null, side === "right" ? gPat : null, true);
         this._yawGoal = yaw;
         this._lean = 0.5;
         this._headPitch = 0.32;
         this._twistK = 0;
+        if (this.convoActive) this._twistK = 1; // face the camera while talking, hand stays on the cat
         if (cat) cat.rotation.z = Math.sin(w * t) * 0.03; // the cat leans into the hand
         return t >= 14;
       },
@@ -833,6 +885,7 @@ export class CafeDirector {
       const l = c.clone().addScaledVector(this._left, 0.17);
       const r = c.clone().addScaledVector(this._left, -0.17);
       this.setArms(this.goal(l, "left", 0.5), this.goal(r, "right", 0.5));
+      this._gripL = this._gripR = 0.5; // hands wrapped around the tray rim
     };
 
     const toCounter = this.stepWalk(() => this.planPath({ x: this._pos.x, z: this._pos.y }, cs), {
@@ -856,6 +909,8 @@ export class CafeDirector {
         cupSide.y -= 0.12;
         cupSide.z += 0.08;
         this.setArms(this.goal(cupSide, "left", 0.4), this.goal(press, "right", 0.4));
+        this._gripL = 0.75; // left hand holds the cup under the spout
+        this._gripR = 0.35; // right hand presses the button
         this._headPitch = 0.1;
         if (t > 2.2 && !tray.group.visible) {
           tray.group.visible = true;
@@ -915,6 +970,275 @@ export class CafeDirector {
     };
   }
 
+  // ───────────────────────── reading a book ─────────────────────────
+  /** Held-book pose: closed, in front of the chest, tilted toward her. */
+  private carriedBook() {
+    const right = this._left.clone().negate();
+    const back = this._fwd.clone().negate();
+    const tilt = 0.45;
+    const up = new THREE.Vector3(0, 1, 0).multiplyScalar(Math.cos(tilt)).addScaledVector(back, Math.sin(tilt));
+    const z = new THREE.Vector3().crossVectors(right, up);
+    const center = new THREE.Vector3(this._hips.x + this._fwd.x * 0.27, this._hips.y + 0.34, this._hips.z + this._fwd.z * 0.27);
+    const origin = center.clone().addScaledVector(right, -BOOK.w / 2);
+    const quat = new THREE.Quaternion().setFromRotationMatrix(this._m4.makeBasis(right, up, z));
+    return { origin, quat, right, up };
+  }
+
+  /** Lying on the table in front of her. `open` 0..1 slides the spine to the middle as it opens. */
+  private tableBook(seat: Seat, open: number) {
+    const T = this.cafe.tables[seat.table];
+    const right = this._left.clone().negate();
+    const back = this._fwd.clone().negate();
+    const hip = this._hips;
+    const p = new THREE.Vector3(hip.x + (T.x - hip.x) * 0.5, BOOK_REST_Y, hip.z + (T.z - hip.z) * 0.5);
+    const origin = p.clone().addScaledVector(right, -(BOOK.w / 2) * (1 - open));
+    const quat = new THREE.Quaternion().setFromRotationMatrix(this._m4.makeBasis(right, new THREE.Vector3(0, 1, 0), back));
+    return { origin, quat, right, back, center: p };
+  }
+
+  /** World position of a point given in the book's own coordinates. */
+  private onBook(x: number, y: number, z: number) {
+    const g = this.cafe.book.group;
+    g.updateMatrixWorld(true);
+    return g.localToWorld(new THREE.Vector3(x, y, z));
+  }
+
+  private buildRead(): { steps: Step[]; base: BaseShot; setup?: () => void } | null {
+    const seat = this.pickSeat();
+    if (!seat) return null;
+    const cafe = this.cafe;
+    const book = cafe.book;
+    const spot = cafe.bookSpot;
+    const secs = Math.max(20, this._cfg.sitSeconds);
+    const slot = cafe.bookSlot;
+    const arc = new THREE.Vector3(0.12, 0, 0); // the book slides out of the shelf before it turns
+
+    const placeBook = (pos: THREE.Vector3, quat: THREE.Quaternion) => {
+      book.group.position.copy(pos);
+      book.group.quaternion.copy(quat);
+    };
+
+    /** Both hands holding the closed book at the chest. */
+    const holdBook = (keep = true) => {
+      const c = this.carriedBook();
+      placeBook(c.origin, c.quat);
+      const l = this.onBook(0.012, -0.012, 0);
+      const r = this.onBook(BOOK.w - 0.01, -0.012, 0);
+      this.setArms(this.goal(l, "left", 0.5), this.goal(r, "right", 0.5), keep);
+      this._gripL = this._gripR = 0.55;
+    };
+    /** Run a step while she keeps carrying the book. */
+    const carry = (s: Step): Step => ({
+      name: s.name,
+      enter: s.enter,
+      exit: s.exit,
+      run: (dt) => {
+        holdBook();
+        return s.run(dt);
+      },
+    });
+
+    // 1. walk to the shelf and face it
+    const toShelf = this.stepWalk(() => this.planPath({ x: this._pos.x, z: this._pos.y }, { x: spot.x, z: spot.z }), {
+      yaw: spot.yaw,
+      speed: Math.min(this._cfg.walkSpeed, 0.9),
+    });
+
+    // 2. reach for the spine, pull the book out, bring it to the chest
+    let tg = 0;
+    const grab: Step = {
+      name: "grab-book",
+      enter: () => (tg = 0),
+      run: (dt) => {
+        tg += dt;
+        this._yawGoal = spot.yaw;
+        const c = this.carriedBook();
+        const reach = smooth(tg / 0.9);
+        const pull = smooth((tg - 1.0) / 1.2);
+        if (tg < 1.0) {
+          // left hand goes to the spine of the book, fingers close on it
+          const hand = cafe.bookGrab;
+          const from = this._shoulder.left.clone().lerp(hand, 0.5);
+          this.setArms(this.goal(from.lerp(hand, reach), "left", 0.5), null, true);
+          this._gripL = smooth((tg - 0.55) / 0.35) * 0.85;
+          this._lean = 0.18 * reach;
+          return false;
+        }
+        const pos = slot.pos.clone().lerp(c.origin, pull).addScaledVector(arc, Math.sin(pull * Math.PI));
+        const quat = slot.quat.clone().slerp(c.quat, pull);
+        placeBook(pos, quat);
+        const l = this.onBook(0.012, -0.012, 0);
+        const r = this.onBook(BOOK.w - 0.01, -0.012, 0);
+        const rightRest = this._shoulder.right.clone().add(new THREE.Vector3(0, -0.5, 0)).addScaledVector(this._fwd, 0.2);
+        this.setArms(this.goal(l, "left", 0.5), this.goal(rightRest.lerp(r, pull), "right", 0.5), true);
+        this._gripL = 0.85 - 0.3 * pull;
+        this._gripR = 0.55 * pull;
+        this._lean = 0.18 * (1 - pull);
+        return tg >= 2.4;
+      },
+    };
+
+    // 3. set the book down in front of her once she is seated
+    let tp = 0;
+    const put: Step = {
+      name: "put-book",
+      enter: () => (tp = 0),
+      run: (dt) => {
+        tp += dt;
+        const e = smooth(tp / 1.3);
+        const c = this.carriedBook();
+        const t = this.tableBook(seat, 0);
+        placeBook(c.origin.clone().lerp(t.origin, e), c.quat.clone().slerp(t.quat, e));
+        const l = this.onBook(0.012, 0.0, 0);
+        const r = this.onBook(BOOK.w - 0.01, 0.0, 0);
+        this.setArms(this.goal(l, "left", 0.5), this.goal(r, "right", 0.5), true);
+        this._gripL = this._gripR = 0.55 * (1 - smooth((tp - 0.9) / 0.4));
+        return tp >= 1.7;
+      },
+    };
+
+    // 4. read: open it, look down, turn a page every few seconds
+    let t0 = 0;
+    let readT = 0;
+    let openT = 0;
+    let turnU = -1; // -1 idle, 0..1 while a page is being turned
+    let nextTurn = 6;
+    const read: Step = {
+      name: "read",
+      enter: () => {
+        readT = 0;
+        openT = 0;
+        turnU = -1;
+        nextTurn = 6;
+        t0 = 0;
+      },
+      run: (dt) => {
+        const talking = this.convoActive;
+        if (!talking) readT += dt;
+        openT = Math.min(1, openT + dt / 1.4);
+        const open = smooth(openT);
+        book.setOpen(open);
+        const tb = this.tableBook(seat, open);
+        placeBook(tb.origin, tb.quat);
+        const rightV = tb.right;
+        const c = tb.center;
+
+        // pages
+        if (turnU < 0 && openT >= 1 && !talking && readT >= nextTurn) turnU = 0;
+        if (turnU >= 0) turnU += dt / 1.5;
+        const pageT = turnU < 0 ? -1 : smooth((turnU - 0.25) / 0.55);
+        book.setTurn(pageT);
+
+        const rest = (side: number, x: number) => c.clone().addScaledVector(rightV, side * x).add(new THREE.Vector3(0, 0.015, 0)).addScaledVector(tb.back, -0.02);
+        const leftT = rest(-1, 0.1);
+        let rightT = rest(1, 0.1);
+        let gR = 0.2;
+        if (turnU >= 0) {
+          const u = turnU;
+          const corner = rest(1, 0.15).addScaledVector(tb.back, 0.1);
+          const across = rest(-1, 0.13).addScaledVector(tb.back, 0.06);
+          if (u < 0.25) {
+            rightT = rightT.lerp(corner, smooth(u / 0.25));
+            gR = 0.2 + 0.4 * smooth(u / 0.25);
+          } else if (u < 0.8) {
+            const s = (u - 0.25) / 0.55;
+            rightT = corner.clone().lerp(across, smooth(s));
+            rightT.y += Math.sin(s * Math.PI) * 0.07;
+            gR = 0.6;
+          } else {
+            rightT = across.clone().lerp(rest(1, 0.1), smooth((u - 0.8) / 0.2));
+            gR = 0.6 * (1 - smooth((u - 0.8) / 0.2));
+          }
+          if (turnU >= 1) {
+            turnU = -1;
+            book.setTurn(-1);
+            nextTurn = readT + 6 + Math.random() * 4;
+          }
+        }
+        this.setArms(this.goal(leftT, "left"), this.goal(rightT, "right"));
+        this._gripL = 0.2;
+        this._gripR = gR;
+        this._twistK = 0.3;
+        this._headPitch = 0.38; // eyes on the page (the close-up cancels this while someone talks to her)
+        this._lean = 0.12;
+        return readT >= secs && !talking && turnU < 0;
+      },
+    };
+
+    // 5. close the book and take it up again
+    let tc = 0;
+    const closeUp: Step = {
+      name: "close-book",
+      enter: () => (tc = 0),
+      run: (dt) => {
+        tc += dt;
+        const k = smooth(tc / 1.1);
+        const open = 1 - k;
+        book.setTurn(-1);
+        book.setOpen(open);
+        const tb = this.tableBook(seat, open);
+        const c = this.carriedBook();
+        const lift = smooth((tc - 1.1) / 1.3);
+        placeBook(tb.origin.clone().lerp(c.origin, lift), tb.quat.clone().slerp(c.quat, lift));
+        const l = this.onBook(0.012, 0.0, 0);
+        const r = this.onBook(BOOK.w - 0.01, 0.0, 0);
+        this.setArms(this.goal(l, "left", 0.5), this.goal(r, "right", 0.5), true);
+        this._gripL = this._gripR = 0.55 * smooth((tc - 0.9) / 0.4);
+        this._headPitch = 0.2;
+        return tc >= 2.5;
+      },
+    };
+
+    // 6. slide it back into its gap
+    let ts = 0;
+    const shelve: Step = {
+      name: "shelve-book",
+      enter: () => (ts = 0),
+      run: (dt) => {
+        ts += dt;
+        this._yawGoal = spot.yaw;
+        const push = smooth(ts / 1.5);
+        const c = this.carriedBook();
+        const pos = c.origin.clone().lerp(slot.pos, push).addScaledVector(arc, Math.sin(push * Math.PI));
+        const quat = c.quat.clone().slerp(slot.quat, push);
+        placeBook(pos, quat);
+        if (ts < 1.5) {
+          const l = this.onBook(0.012, -0.012, 0);
+          const r = this.onBook(BOOK.w - 0.01, -0.012, 0);
+          this.setArms(this.goal(l, "left", 0.5), this.goal(r, "right", 0.5), true);
+          this._gripL = this._gripR = 0.6 * (1 - push * 0.5);
+        } else {
+          this._gripL = 0.3 * (1 - smooth((ts - 1.5) / 0.4)); // let go, hand falls away
+        }
+        return ts >= 2.2;
+      },
+      exit: () => cafe.shelveBook(),
+    };
+
+    return {
+      steps: [
+        toShelf,
+        grab,
+        carry(this.stepApproach(seat)),
+        carry(this.stepSit(seat)),
+        put,
+        read,
+        closeUp,
+        carry(this.stepStand(seat)),
+        carry(
+          this.stepWalk(() => this.planPath({ x: this._pos.x, z: this._pos.y }, { x: spot.x, z: spot.z }), {
+            yaw: spot.yaw,
+            speed: Math.min(this._cfg.walkSpeed, 0.9),
+          })
+        ),
+        shelve,
+      ],
+      base: "wide",
+      setup: () => this._cleanups.push(() => cafe.shelveBook()),
+    };
+  }
+
+
   private updateCupTimers() {
     if (!this._cupTimers.length) return;
     const t = now();
@@ -943,18 +1267,21 @@ export class CafeDirector {
   private startGame() {
     const seat = this.cafe.seats.find((s) => s.id === "t2c0");
     if (!seat || !this._model?.vrm) return;
+    // the game announcement is not a message to her: no zooming in on the camera
+    if (this._quiet || !this._busy) this._closeup = false;
     const cafe = this.cafe;
     let endT = -1;
     const hold: Step = {
       name: "game",
       enter: () => {
         this._base = "game";
-        cafe.board.setVisible(true);
         cafe.board.setSession(this._game);
         endT = -1;
       },
       run: (dt) => {
         this._dropT += dt;
+        // Miko explains the rules first; the board appears (and moves are accepted) once she is done
+        if (!this._game?.explaining && !cafe.board.isShown && endT < 0) cafe.board.setVisible(true);
         const T = cafe.tables[seat.table];
         const hip = this._hips;
         const restR = new THREE.Vector3(hip.x + (T.x - hip.x) * 0.55, BOARD_TOP_Y + 0.02, hip.z + (T.z - hip.z) * 0.55).addScaledVector(this._left, -0.12);
@@ -1059,10 +1386,17 @@ export class CafeDirector {
     a.sitForward.set(Math.sin(this._yaw), 0, Math.cos(this._yaw));
     a.setArm("left", this._arms.left);
     a.setArm("right", this._arms.right);
+    a.setGrip("left", this._gripL);
+    a.setGrip("right", this._gripR);
 
-    // seated upper body turns toward the camera (fully while someone is talking to her)
+    // Full-body .vrma / JSON poses are only allowed while she is on her feet and free:
+    // seated, patting the cat or carrying coffee only facial expressions + hand gestures run.
+    m.bodyLocked = !!this._seat || this._activity === "cat" || this._activity === "coffee" || this._activity === "sit" || this._activity === "read" || this._activity === "game";
+
+    // upper body turns toward the camera (fully while someone is talking to her) — seated, or patting the cat
     const toCam = Math.atan2(cam.position.x - this._pos.x, cam.position.z - this._pos.y);
-    const k = this._sitAmt > 0.5 ? (this._closeup ? 1 : this._twistK) : 0;
+    const canTwist = this._sitAmt > 0.5 || this._activity === "cat";
+    const k = canTwist ? (this._closeup ? 1 : this._twistK) : 0;
     const goal = clamp(angleDiff(this._yaw, toCam), -1.1, 1.1) * k;
     this._twist += (goal - this._twist) * (1 - Math.exp(-5 * dt));
     a.twist = this._twist;
@@ -1076,6 +1410,17 @@ export class CafeDirector {
       case "closeup": {
         const h = this._head.lengthSq() > 0 ? this._head : this._t1.set(this._pos.x, 1.4, this._pos.y);
         const dist = CLOSE_DIST / this._cfg.closeupZoom;
+        if (this._activity === "cat") {
+          // zoomed in on her face AND the hand on the cat, looking at the camera
+          const c = this.cafe.catSpot;
+          const lx = h.x + (c.x - h.x) * 0.4;
+          const ly = h.y + (c.y - h.y) * 0.4 - 0.08;
+          const lz = h.z + (c.z - h.z) * 0.4;
+          this._goalLook.set(lx, ly, lz);
+          this._goalPos.set(lx + 0.1, ly + 0.1, lz + dist * 1.2);
+          this._goalFov = CLOSE_FOV + 4;
+          break;
+        }
         this._goalPos.set(h.x + 0.08, h.y - 0.04, h.z + dist);
         this._goalLook.set(h.x, h.y - 0.16, h.z);
         this._goalFov = CLOSE_FOV;
@@ -1180,6 +1525,8 @@ export class CafeDirector {
     this._twist = 0;
     this._speed = 0;
     this._pulls.clear();
+    this._cupHold = 1;
+    if (this._model) this._model.bodyLocked = false;
     this._tucks = [];
     this._cupTimers = [];
     const c = this._cafe;
@@ -1190,6 +1537,7 @@ export class CafeDirector {
       c.handCup.visible = false;
       c.board.setVisible(false);
       c.hearts.active = false;
+      c.shelveBook();
     }
     projectorStore.setQuad(null);
     projectorStore.finishClip();

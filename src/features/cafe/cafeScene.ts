@@ -18,7 +18,7 @@ import {
 } from "./toon";
 import { TimeOfDay } from "./cafeConfig";
 import { BitsRain, ConfettiRain } from "./cafeEffects";
-import { bakeGroup, BOARD_TOP_Y, Connect4Board3D, Hearts, makeCup, ProjectorRig, Tray } from "./cafeProps";
+import { bakeGroup, BOARD_TOP_Y, Connect4Board3D, Hearts, makeCup, ProjectorRig, ReadingBook, Tray } from "./cafeProps";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The anime cafe. A single room seen from its open front:
@@ -105,6 +105,13 @@ export class CafeScene {
   readonly serveCups: THREE.Group[] = [];
   readonly tray = new Tray();
   readonly handCup = makeCup(0xffc8d6);
+  /** The book she reads: lives in a gap on the bookshelf and travels to a table and back. */
+  readonly book = new ReadingBook();
+  /** Where the book sits on the shelf (its spine origin + orientation) and where she stands to reach it. */
+  readonly bookSlot = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+  readonly bookSpot = { x: -3.95, z: -0.9, yaw: -Math.PI / 2 };
+  /** World point on the book's spine while it is on the shelf (what her hand reaches for). */
+  readonly bookGrab = new THREE.Vector3();
   readonly projector = new ProjectorRig();
   readonly board = new Connect4Board3D();
   readonly hearts = new Hearts();
@@ -189,7 +196,7 @@ export class CafeScene {
   /** Interactive props. All flagged `dynamic` so mergeStatics leaves them alone. */
   private buildProps() {
     const g = this.group;
-    const props = [this.tray.group, this.handCup, this.projector.group, this.board.group, this.hearts.group, this.confetti.group, this.bitsRain.group];
+    const props = [this.tray.group, this.handCup, this.book.group, this.projector.group, this.board.group, this.hearts.group, this.confetti.group, this.bitsRain.group];
     props.forEach((p) => {
       p.userData.dynamic = true;
       g.add(p);
@@ -212,6 +219,15 @@ export class CafeScene {
 
     this.board.group.position.set(this.tables[2].x, BOARD_TOP_Y, this.tables[2].z);
     this.hearts.group.position.copy(this.catSpot).add(new THREE.Vector3(0, 0.05, 0.05));
+  }
+
+  /** Put the reading book back into its gap on the shelf. */
+  shelveBook() {
+    this.book.setOpen(0);
+    this.book.setTurn(-1);
+    this.book.group.position.copy(this.bookSlot.pos);
+    this.book.group.quaternion.copy(this.bookSlot.quat);
+    this.book.group.visible = true;
   }
 
   /** Slide a chair out (pull = 1) or tuck it back in (0). */
@@ -1068,7 +1084,28 @@ export class CafeScene {
       shelf.add(at(box(sw, 0.06, 0.36, C.wood, { glow: 0.3 }), 0, y, 0));
       if (r === rows) break;
       let x = -sw / 2 + 0.12;
+      let reserved = false;
       while (x < sw / 2 - 0.15 && bi < bookCount) {
+        // leave a gap in the middle of the third shelf: Miko's reading book lives there
+        if (r === 2 && !reserved && x >= -0.05) {
+          reserved = true;
+          const slotX = x + 0.04;
+          const bz = 0.14; // front edge of the books (shelf-local z)
+          const worldX = -4.6 + bz;
+          const worldZ = -0.9 - slotX - 0.0225;
+          const midY = y + 0.03 + 0.125;
+          this.bookSlot.pos.set(worldX, midY, worldZ);
+          const basis = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(-1, 0, 0), // spine → pages points into the shelf
+            new THREE.Vector3(0, 0, 1),
+            new THREE.Vector3(0, 1, 0)
+          );
+          this.bookSlot.quat.setFromRotationMatrix(basis);
+          this.bookGrab.set(worldX, midY, worldZ + 0.0225);
+          this.bookSpot.z = worldZ + 0.0225;
+          x += 0.085;
+          continue;
+        }
         const bw = 0.05 + br() * 0.05;
         const bh = 0.28 + br() * 0.14;
         const lean = br() < 0.08 ? 0.25 : 0;
@@ -1089,6 +1126,7 @@ export class CafeScene {
     shelf.position.set(-4.6, 0, -0.9);
     shelf.rotation.y = Math.PI / 2;
     g.add(shelf);
+    this.shelveBook();
 
     // Plants
     const pl1 = this.makePlant(1.5, true);

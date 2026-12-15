@@ -407,3 +407,72 @@ export class Hearts {
   }
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ReadingBook: the book Miko takes from the shelf. Group origin = the SPINE (bottom edge).
+// Closed, the covers extend toward +x and the page length runs along z. `setOpen(0..1)` swings the
+// front cover (plus the upper half of the pages) over the spine so the book lies open with the
+// spine in the middle; `setTurn(0..1)` flips one loose page from the right half to the left half.
+// ─────────────────────────────────────────────────────────────────────────────
+export const BOOK = { w: 0.18, len: 0.25, thick: 0.045 };
+
+export class ReadingBook {
+  readonly group = new THREE.Group();
+  private lid = new THREE.Group();
+  private page = new THREE.Group();
+  private _open = 0;
+  private _turn = -1;
+
+  constructor(cover = 0xff9bb3, paper = 0xfff4e0) {
+    const { w, len } = BOOK;
+    const pageW = w - 0.012;
+    const half = 0.0135; // thickness of each half of the page block
+    const cov = 0.006;
+    const pivotY = cov + half; // the spine hinge sits on top of the lower page block
+
+    // lower half: back cover + page block
+    const base = new THREE.Group();
+    base.add(at(box(w, cov, len, cover), w / 2, cov / 2, 0));
+    base.add(at(box(pageW, half, len - 0.02, paper), w / 2 - 0.004, cov + half / 2, 0));
+    base.add(at(box(0.012, cov + half * 2 + cov, len, cover), 0.004, (cov + half * 2 + cov) / 2, 0)); // spine
+    this.group.add(base);
+
+    // upper half (hinged at the spine): page block + front cover. Built relative to the hinge.
+    this.lid.position.set(0, pivotY, 0);
+    this.lid.add(at(box(pageW, half, len - 0.02, paper), w / 2 - 0.004, half / 2, 0));
+    this.lid.add(at(box(w, cov, len, cover), w / 2, half + cov / 2, 0));
+    this.group.add(this.lid);
+
+    // loose page for turning
+    this.page.position.set(0, pivotY + half, 0);
+    this.page.add(at(box(pageW, 0.0015, len - 0.025, paper), w / 2 - 0.004, 0.0008, 0));
+    this.page.visible = false;
+    this.group.add(this.page);
+
+    this.setOpen(0);
+  }
+
+  /** 0 = closed, 1 = lying open. */
+  setOpen(v: number) {
+    this._open = Math.min(1, Math.max(0, v));
+    this.lid.rotation.z = this._open * Math.PI;
+    if (this._turn < 0) this.page.visible = false;
+  }
+  get open() {
+    return this._open;
+  }
+
+  /** -1 = no page in motion; 0..1 = page flipping from the right half to the left half. */
+  setTurn(t: number) {
+    this._turn = t;
+    if (t < 0 || this._open < 0.95) {
+      this.page.visible = false;
+      return;
+    }
+    const k = Math.min(1, Math.max(0, t));
+    this.page.visible = true;
+    // slightly cupped: the page rises as it passes the vertical
+    this.page.rotation.z = k * Math.PI;
+    this.page.position.y = 0.006 + 0.0275 + Math.sin(k * Math.PI) * 0.0;
+  }
+}

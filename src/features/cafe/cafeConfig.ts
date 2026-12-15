@@ -24,7 +24,7 @@ export type CafeConfig = {
   /** 1 = default close-up, >1 = tighter, <1 = looser. */
   closeupZoom: number;
   /** Little things she does between walks. */
-  activities: { sit: boolean; cat: boolean; coffee: boolean };
+  activities: { sit: boolean; cat: boolean; coffee: boolean; read: boolean };
   /** How often she starts one while wandering. */
   activityRate: ActivityRate;
   /** How long she stays seated in a chair before getting up again. */
@@ -32,7 +32,7 @@ export type CafeConfig = {
 };
 
 export type ActivityRate = "off" | "rare" | "normal" | "often";
-export type ActivityName = "sit" | "cat" | "coffee";
+export type ActivityName = "sit" | "cat" | "coffee" | "read";
 
 export const DEFAULT_CAFE_CONFIG: CafeConfig = {
   timeOfDay: "day",
@@ -43,7 +43,7 @@ export const DEFAULT_CAFE_CONFIG: CafeConfig = {
   walkSpeed: 0.8,
   closeupHoldSeconds: 10,
   closeupZoom: 1,
-  activities: { sit: true, cat: true, coffee: true },
+  activities: { sit: true, cat: true, coffee: true, read: true },
   activityRate: "normal",
   sitSeconds: 30,
 };
@@ -69,6 +69,7 @@ export function sanitizeCafeConfig(c: Partial<CafeConfig> | undefined): CafeConf
       sit: m.activities?.sit !== false,
       cat: m.activities?.cat !== false,
       coffee: m.activities?.coffee !== false,
+      read: m.activities?.read !== false,
     },
     activityRate: (["off", "rare", "normal", "often"] as const).includes(m.activityRate) ? m.activityRate : "normal",
     sitSeconds: clamp(Number(m.sitSeconds) || 30, 10, 180),
