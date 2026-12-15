@@ -24,7 +24,7 @@ import { ScreenShareBackground } from "@/components/screenShareBackground";
 import { BackgroundRenderer } from "@/components/backgroundRenderer";
 import { LoadingScreen } from "@/components/loadingScreen";
 import { CafeTransitionOverlay } from "@/components/cafeDoors";
-import { runResetSequence, waitForVrmLoad } from "@/features/transition/cafeTransition";
+import { runResetSequence, runSceneSwitch, waitForVrmLoad } from "@/features/transition/cafeTransition";
 import { TTSConfig, DEFAULT_TTS_CONFIG } from "@/features/tts/ttsConfig";
 import {
   TwitchConfig,
@@ -875,8 +875,14 @@ function Home() {
   // Kept in a ref so the Twitch listener (registered once) always sees fresh state.
   // Mods + channel owner only, unless the page is opened with ?cmds=everyone.
   const streamCommandAtRef = useRef(0);
-  // Runs a cafe <-> gaming switch (a single place to add a transition).
-  const switchSceneRef = useRef((apply: () => void) => apply());
+  // Runs a cafe -> gaming switch behind the Café Mochi doors (see runSceneSwitch). The way back is in
+  // handleScreenShareStop below.
+  const switchSceneRef = useRef((apply: () => void) => {
+    void runSceneSwitch(viewer, apply, true);
+  });
+  // Always-fresh "is gaming mode on" for callbacks that are registered once (native "stop sharing", VDO end…)
+  const gamingActiveRef = useRef(false);
+  gamingActiveRef.current = screenShareConfig.active;
   const streamCommandRef = useRef<(text: string, privileged: boolean) => boolean>(() => false);
   streamCommandRef.current = (text, privileged) => {
     const command = parseStreamCommand(text);
@@ -889,7 +895,7 @@ function Home() {
     }
 
     const stopSharing = () => {
-      if (screenShareConfig.active) switchSceneRef.current(handleScreenShareStop);
+      if (screenShareConfig.active) handleScreenShareStop();
     };
 
     switch (command.type) {
@@ -1513,24 +1519,37 @@ function Home() {
   }, []);
 
   // ── Screen Share ───────────────────────────────────────────────────────────
+  // Back to the cafe: doors close, the 3D cafe loads again, doors open.
   const handleScreenShareStop = useCallback(() => {
-    stopScreenShare();
-    setScreenStream(null);
-    setVdoninjaUrl("");
-    setScreenShareConfig((prev) => ({ ...prev, active: false }));
-  }, []);
+    const apply = () => {
+      stopScreenShare();
+      setScreenStream(null);
+      setVdoninjaUrl("");
+      setScreenShareConfig((prev) => ({ ...prev, active: false }));
+    };
+    if (gamingActiveRef.current) void runSceneSwitch(viewer, apply, false);
+    else apply();
+  }, [viewer]);
 
   const handleScreenShareStart = useCallback(async (devices?: MediaDevices) => {
     if (screenShareConfig.mode === "vdoninja") {
       const url = screenShareConfig.vdoninjaRoomId?.trim() || "";
       if (!url) return;
-      setVdoninjaUrl(url);
-      setScreenShareConfig((prev) => ({ ...prev, active: true }));
+      const apply = () => {
+        setVdoninjaUrl(url);
+        setScreenShareConfig((prev) => ({ ...prev, active: true }));
+      };
+      if (gamingActiveRef.current) apply();
+      else void runSceneSwitch(viewer, apply, true);
     } else {
       try {
         const stream = await startScreenShare(!!screenShareConfig.shareAudio, devices);
-        setScreenStream(stream);
-        setScreenShareConfig((prev) => ({ ...prev, active: true }));
+        const apply = () => {
+          setScreenStream(stream);
+          setScreenShareConfig((prev) => ({ ...prev, active: true }));
+        };
+        if (gamingActiveRef.current) apply();
+        else void runSceneSwitch(viewer, apply, true);
         stream.getVideoTracks()[0].addEventListener("ended", () => {
           handleScreenShareStop();
         });
@@ -1538,7 +1557,7 @@ function Home() {
         console.error("Screen share cancelled or failed", e);
       }
     }
-  }, [screenShareConfig, handleScreenShareStop]);
+  }, [screenShareConfig, handleScreenShareStop, viewer]);
 
   // Snap the character to the corner "facecam" box while screen share /
   // VDO.Ninja is active, and restore the original full-screen centered
