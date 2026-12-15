@@ -16,6 +16,16 @@ export function registerAlertPromptSender(fn: SendPrompt) {
 }
 export const getAlertPromptSender = () => registeredSender;
 
+// One failing side effect (emote wall, confetti/spin, the AI prompt) must never stop the alert card itself,
+// and must never stop the other effects either.
+const safely = (label: string, fn: () => void) => {
+  try {
+    fn();
+  } catch (e) {
+    console.error(`[alerts] ${label} failed`, e);
+  }
+};
+
 const tierLabel = (tier: string) =>
   tier === "prime" || tier === "Prime" ? "Prime" : tier === "2000" ? "Tier 2" : tier === "3000" ? "Tier 3" : "Tier 1";
 
@@ -97,19 +107,24 @@ export function fireGiftSubAlert(
 export function fireResubAlert(
   displayName: string,
   cumulativeMonths: number,
-  sendPrompt: SendPrompt = registeredSender
+  sendPrompt: SendPrompt = registeredSender,
+  message?: string
 ) {
+  const text = message?.trim();
   alertQueue.push({
     kind: "resub",
     title: "Resubscribed!",
     name: displayName,
     action: `resubscribed for ${cumulativeMonths} months!`,
+    message: text ? text.slice(0, 200) : undefined,
     durationMs: ALERT_DURATION_MS,
   });
-  spawnAlertEmoteWall();
-  celebrateSub();
-  sendPrompt(
-    `[Twitch Resub] ${displayName} just resubscribed for a total of ${cumulativeMonths} months! You are celebrating with confetti and spinning around. Thank them briefly by name.`
+  safely("emote wall", () => spawnAlertEmoteWall());
+  safely("celebration", () => celebrateSub());
+  safely("prompt", () =>
+    sendPrompt(
+      `[Twitch Resub] ${displayName} just resubscribed for a total of ${cumulativeMonths} months! You are celebrating with confetti and spinning around. Thank them briefly by name.`
+    )
   );
 }
 
@@ -118,19 +133,26 @@ export function fireResubAlert(
 export function fireStreakAlert(
   displayName: string,
   streakMonths: number,
-  sendPrompt: SendPrompt = registeredSender
+  sendPrompt: SendPrompt = registeredSender,
+  message?: string
 ) {
+  const months = Math.max(1, Math.round(Number(streakMonths) || 1));
+  const text = message?.trim();
+  // Alert card first: it is the one thing that must always show.
   alertQueue.push({
     kind: "streak",
     title: "Sub Streak!",
     name: displayName,
-    action: `is on a ${streakMonths}-month streak!`,
+    action: `is on a ${months}-month streak!`,
+    message: text ? text.slice(0, 200) : undefined,
     durationMs: ALERT_DURATION_MS,
   });
-  spawnAlertEmoteWall();
-  celebrateSub();
-  sendPrompt(
-    `[Twitch Streak] ${displayName} just shared a ${streakMonths}-month sub streak! You are celebrating with confetti and spinning around. Congratulate them by name.`
+  safely("emote wall", () => spawnAlertEmoteWall());
+  safely("celebration", () => celebrateSub());
+  safely("prompt", () =>
+    sendPrompt(
+      `[Twitch Streak] ${displayName} just shared a ${months}-month sub streak! You are celebrating with confetti and spinning around. Congratulate them by name.`
+    )
   );
 }
 

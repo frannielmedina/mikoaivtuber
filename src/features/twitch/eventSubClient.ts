@@ -29,7 +29,7 @@ export type EventSubHandlers = {
   onAdBreakBegin?: (durationSeconds: number, startedAtMs: number) => void;
   // streakMonths is null if the subscriber chose not to share it — in that
   // case this fires as a plain resub instead of a streak alert.
-  onResub: (displayName: string, cumulativeMonths: number, streakMonths: number | null) => void;
+  onResub: (displayName: string, cumulativeMonths: number, streakMonths: number | null, message?: string) => void;
   onBits: (displayName: string, bits: number, message: string) => void;
   onStatus?: (status: "connecting" | "connected" | "error" | "disconnected", detail?: string) => void;
   // Fired once we've resolved the broadcaster's numeric Twitch user id —
@@ -176,7 +176,11 @@ export class EventSubClient {
       }
 
       if (msgType === "notification") {
-        this.handleNotification(payload.payload);
+        try {
+          this.handleNotification(payload.payload);
+        } catch (e) {
+          console.error("[EventSub] notification handler failed", payload?.payload?.subscription?.type, e);
+        }
         return;
       }
 
@@ -284,11 +288,12 @@ export class EventSubClient {
         );
         break;
       case "channel.subscription.message": {
-        const streak: number | null =
-          typeof event.streak_months === "number" && event.streak_months > 0
-            ? event.streak_months
-            : null;
-        this.handlers.onResub(event.user_name, Number(event.cumulative_months) || 0, streak);
+        // streak_months can arrive as a number, a numeric string, or null (not shared).
+        const rawStreak = Number(event.streak_months);
+        const streak: number | null = Number.isFinite(rawStreak) && rawStreak > 0 ? rawStreak : null;
+        const text: string | undefined = typeof event.message?.text === "string" ? event.message.text : undefined;
+        console.info("[EventSub] resub/streak", { user: event.user_name, cumulative: event.cumulative_months, streak_months: event.streak_months });
+        this.handlers.onResub(event.user_name, Number(event.cumulative_months) || 0, streak, text);
         break;
       }
       case "channel.cheer":
