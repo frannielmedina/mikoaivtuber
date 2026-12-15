@@ -47,6 +47,8 @@ const CLOSE_DIST = 1.75;
 const SEAT_HIP_ABOVE_SEAT = 0.09; // hips sit this far above the seat surface
 const CHAIR_SLIDE = 0.35; // how far a chair slides when pulled out
 const SEATED_PULL = 0.25;
+// Main entrance: just off-screen at the right edge of the wide shot. She walks in from / out to here.
+const ENTRANCE = { x: 4.35, z: 1.6, yaw: -Math.PI / 2 };
 
 export class CafeDirector {
   // Built lazily on first use: Viewer is created at module load, which also runs during
@@ -88,6 +90,8 @@ export class CafeDirector {
 
   // ── character kinematics ──
   private _pos = new THREE.Vector2(0, 0.9);
+  /** Offstage (outside the cafe): hidden and not wandering. Set while loading / during the !reset sequence. */
+  private _away = false;
   private _yaw = 0;
   private _speed = 0;
   private _desiredSpeed = 0;
@@ -370,6 +374,8 @@ export class CafeDirector {
 
     if (this._activity) {
       this.runActivity(dt);
+    } else if (this._away) {
+      this._speed = 0; // offstage: nothing to do until playEntrance()
     } else if (this._seat) {
       // (safety) never wander while still seated
       this.startSteps("stand-up", [this.stepStand(this._seat)], "wide");
@@ -465,6 +471,8 @@ export class CafeDirector {
   // ───────────────────────── activity engine ─────────────────────────
   private startSteps(name: string, steps: Step[], base: BaseShot) {
     this.endActivity(false);
+    // A .vrma that is still fading out must not fight the IK of the new activity (sitting, patting, carrying…).
+    this._model?.stopVrma();
     this._activity = name;
     this._queue = steps;
     this._cur = null;
@@ -505,6 +513,106 @@ export class CafeDirector {
   /** Steps that make sure she is standing before something else starts. */
   private standFirst(): Step[] {
     return this._seat ? [this.stepStand(this._seat)] : [];
+  }
+
+  // ───────────────────────── entrance / exit (loading screen, !reset) ─────────────────────────
+  /** Keep her offstage (hidden, not wandering) until playEntrance(). Used while the app is loading. */
+  setAway(away: boolean) {
+    this._away = away;
+    if (away) this.endActivity(false);
+  }
+
+  /**
+   * She walks out through the main entrance (standing up first if she is seated) and stays offstage.
+   * Resolves once she is gone. Outside the cafe (gaming / screen share) there is nothing to animate.
+   */
+  playExit(): Promise<void> {
+    if (!this._active || !this._model?.vrm) {
+      this._away = true;
+      return Promise.resolve();
+    }
+    this._closeup = false;
+    return this.runSequence("exit", (finish) => [
+      ...this.standFirst(),
+      this.stepWalk(() => this.planPath({ x: this._pos.x, z: this._pos.y }, ENTRANCE), {
+        speed: Math.min(this._cfg.walkSpeed * 1.15, 1.0),
+      }),
+      {
+        name: "gone",
+        enter: () => {
+          this._away = true;
+          if (this._model?.vrm) this._model.vrm.scene.visible = false;
+          finish();
+        },
+        run: () => true,
+      },
+    ]);
+  }
+
+  /**
+   * She comes in from the main entrance, walks to the middle of the room and (optionally) greets with
+   * the "wave" .vrma. Resolves when she has finished.
+   */
+  playEntrance(opts: { greet?: boolean } = {}): Promise<void> {
+    if (!this._active || !this._model?.vrm) {
+      this._away = false;
+      return Promise.resolve();
+    }
+    this._closeup = false;
+    const spot = this.cafe.waypoints[0]; // middle of the room, facing the camera
+    return this.runSequence("entrance", (finish) => {
+      const steps: Step[] = [
+        {
+          name: "arrive",
+          enter: () => {
+            this._away = false;
+            this._seat = null;
+            this._sitAmt = 0;
+            this._pos.set(ENTRANCE.x, ENTRANCE.z);
+            this._yaw = ENTRANCE.yaw;
+            this._speed = 0;
+            this.placeModel();
+            if (this._model?.vrm) this._model.vrm.scene.visible = true;
+          },
+          run: () => true,
+        },
+        this.stepWalk(() => [{ x: spot.x, z: spot.z }], { yaw: 0, speed: Math.min(this._cfg.walkSpeed * 1.1, 1.0) }),
+      ];
+      if (opts.greet) {
+        let t0 = 0;
+        let len = 3;
+        steps.push({
+          name: "greet",
+          enter: () => {
+            t0 = now();
+            const m = this._model;
+            m?.emoteController?.playEmotion("happy");
+            m?.playVrma("wave")
+              .then(() => (len = m.vrmaDuration("wave", 3)))
+              .catch(() => {});
+          },
+          run: () => now() - t0 >= Math.max(1.2, len),
+          exit: () => this._model?.emoteController?.playEmotion("neutral"),
+        });
+      }
+      steps.push({ name: "entered", enter: () => finish(), run: () => true });
+      return steps;
+    });
+  }
+
+  /** Runs a scripted sequence as an activity and resolves when it finishes (or is interrupted / times out). */
+  private runSequence(name: string, build: (finish: () => void) => Step[]): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      this.startSteps(name, build(finish), "wide");
+      this._cleanups.push(finish); // interrupted by another activity / the cafe being switched off
+      setTimeout(finish, 30000); // never leave a caller hanging
+    });
   }
 
   /** Start one of the idle activities right now. Returns false if she can't. */
@@ -686,8 +794,6 @@ export class CafeDirector {
       enter: () => {
         t = 0;
         this.setPull(seat, 1); // push the chair back
-        // poses the AI asked for while she was seated are played now, as she gets up
-        this._model?.flushDeferredPose();
       },
       run: (dt) => {
         t += dt;
@@ -1373,6 +1479,7 @@ export class CafeDirector {
     const vrm = m?.vrm;
     const cam = this._camera;
     if (!m || !vrm || !cam) return;
+    vrm.scene.visible = !this._away;
     const seatTop = this._seat?.topY ?? 0.5;
     const drop = Math.max(0, m.hipsHeight - (seatTop + SEAT_HIP_ABOVE_SEAT)) * this._sitAmt;
     vrm.scene.position.set(this._pos.x, -drop + (m.walk?.bob ?? 0), this._pos.y);
@@ -1520,6 +1627,8 @@ export class CafeDirector {
   /** Leaving the cafe (gaming mode / other background): put everything back. */
   private resetAll() {
     this.endActivity(false);
+    this._away = false;
+    if (this._model?.vrm) this._model.vrm.scene.visible = true;
     this._seat = null;
     this._sitAmt = 0;
     this._twist = 0;
