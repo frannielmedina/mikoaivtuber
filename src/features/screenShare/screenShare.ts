@@ -32,7 +32,7 @@ export const DEFAULT_SCREEN_SHARE_CONFIG: ScreenShareConfig = {
   vdoninjaRoomId: "",
   active: false,
   cornerPosition: "right",
-  fullBodyView: true, // whole body, head to toe, in the corner box
+  fullBodyView: false, // close-up (waist-up) shot in the corner box
   boxWidth: 576, // px on a 1920-wide stage = 30% of the width at any size
   boxHeightPct: 95,
   offsetX: 16,
@@ -40,7 +40,7 @@ export const DEFAULT_SCREEN_SHARE_CONFIG: ScreenShareConfig = {
   zoom: 1,
   shiftY: 0,
   shareAudio: false,
-  layoutVersion: 3,
+  layoutVersion: 4,
 };
 
 /** Merge saved settings with the defaults. A share is never auto-resumed. */
@@ -49,9 +49,9 @@ export function restoreScreenShareConfig(saved: Partial<ScreenShareConfig>): Scr
   const upgrade =
     saved.layoutVersion === d.layoutVersion
       ? {}
-      : saved.layoutVersion === 2
-      ? // v3: the corner box now shows the whole model by default (box size is kept)
-        { fullBodyView: true, zoom: d.zoom, shiftY: d.shiftY, layoutVersion: d.layoutVersion }
+      : saved.layoutVersion === 2 || saved.layoutVersion === 3
+      ? // v4: the corner box now defaults to a close-up shot (box size is kept)
+        { fullBodyView: d.fullBodyView, zoom: d.zoom, shiftY: d.shiftY, layoutVersion: d.layoutVersion }
       : {
           fullBodyView: d.fullBodyView,
           boxWidth: d.boxWidth,
